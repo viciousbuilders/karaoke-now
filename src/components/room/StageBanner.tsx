@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useEffect, useId, useState } from "react";
 import { useAudioLevel } from "~/hooks/useAudioLevel";
 import type { RoomState } from "~/types/room";
 import { Circle, Crown, Mic, Music, Pencil, SkipForward, Square, Volume2, VolumeX, Plus } from "lucide-react";
@@ -70,6 +70,7 @@ export function StageBanner({
   onToggleListenerVoiceMute,
   volumeControlLost = false,
 }: StageBannerProps) {
+  const recordedTimeId = useId();
   const currentSinger = roomState.participants.find(
     (p) => p.id === roomState.currentSingerId,
   );
@@ -321,7 +322,7 @@ export function StageBanner({
           {onLoadVideo && <VideoUrlInput onLoad={onLoadVideo} label="Change" />}
 
           {/* The live region changes only when recording starts or stops; the ticking
-              time lives in the Stop button, hidden from its stable accessible name */}
+              time is the Stop button's description, never its name nor a live region */}
           {recorder && (
             <p role="status" className="sr-only">
               {recorder.recording ? "Recording your turn" : ""}
@@ -338,6 +339,7 @@ export function StageBanner({
               <button
                 onClick={recorder.recording ? recorder.stop : recorder.start}
                 aria-label={recorder.recording ? "Stop recording" : undefined}
+                aria-describedby={recorder.recording ? recordedTimeId : undefined}
                 className="flex min-h-10 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-3 py-2 text-xs font-semibold shadow-[var(--shadow-control)] transition-[background-color,filter] duration-150 hover:brightness-125"
                 style={{ background: "var(--color-dark-card)", color: recorder.recording ? "var(--color-danger)" : "var(--color-text-secondary)" }}
               >
@@ -347,7 +349,10 @@ export function StageBanner({
                 {recorder.recording ? (
                   <>
                     Stop recording
-                    <span className="tabular-nums" aria-hidden="true">{formatDuration(recorder.elapsedSec)}</span>
+                    <span id={recordedTimeId} className="tabular-nums">
+                      <span className="sr-only">Recorded </span>
+                      {formatDuration(recorder.elapsedSec)}
+                    </span>
                   </>
                 ) : "Record my turn"}
               </button>

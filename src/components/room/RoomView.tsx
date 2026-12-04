@@ -39,7 +39,6 @@ import { useAtmosphere } from "~/hooks/useAtmosphere";
 import { DIVIDER } from "~/lib/surfaces";
 import { AuthModal } from "./AuthModal";
 import { Button } from "~/components/ui/button";
-import { RecordingNoticeToast } from "~/components/recordings/RecordingNoticeToast";
 import { Tooltip, TooltipContent, TooltipTrigger } from "~/components/ui/tooltip";
 import {
   Dialog,
@@ -951,8 +950,6 @@ export function RoomView({ roomCode, playerName, onRename, onNameRejected }: Roo
         </div>
       )}
 
-      <RecordingNoticeToast placement="room" />
-
       <RoomShell
         panels={roomPanels}
         stage={
@@ -966,7 +963,6 @@ export function RoomView({ roomCode, playerName, onRename, onNameRejected }: Roo
               isSinger={isMyTurn}
               showTapToPlay={playbackBlocked && !isMyTurn && !voicePlaybackBlocked}
               onTapToPlay={() => { resumeMixer(); player.play(); track("audio_recover_tapped"); }}
-              notice={isMyTurn && isSinging && recorder.mimeType && !recorder.recording ? <RecordingNoticeToast placement="stage" /> : undefined}
             />
             <VideoProgress player={player} active={roomState.video !== null && playerReady} />
             <div

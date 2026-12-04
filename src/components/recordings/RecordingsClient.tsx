@@ -100,10 +100,12 @@ export function RecordingsClient() {
   const [offsetMs, setOffsetMs] = useState(0);
   const [balanceDb, setBalanceDb] = useState(0);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
-  const [storeProblem, setStoreProblem] = useState<string | null>(null);
+  // Tied to one recording, so only a later write of that same recording clears it
+  const [storeProblem, setStoreProblem] = useState<{ id: string; text: string } | null>(null);
   const settingsRef = useRef<ReplaySettings>({ syncOffsetMs: 0, balanceDb: 0 });
   const pendingSaveRef = useRef<PendingSave | null>(null);
-  // The newest values chosen per recording, ahead of a save that is still waiting or writing
+  // The newest values chosen per recording, ahead of a save that is still waiting or writing;
+  // a failed save drops its entry so a reopen falls back to what is stored
   const chosenRef = useRef(new Map<string, ReplaySettings>());
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const stageRef = useRef<HTMLElement | null>(null);
@@ -200,10 +202,11 @@ export function RecordingsClient() {
     try {
       await updateRecordingSettings(pending.id, pending.settings);
     } catch {
-      setStoreProblem("Could not save the voice timing and balance on this device.");
+      if (chosenRef.current.get(pending.id) === pending.settings) chosenRef.current.delete(pending.id);
+      setStoreProblem({ id: pending.id, text: "Could not save the voice timing and balance on this device." });
       return;
     }
-    setStoreProblem(null);
+    setStoreProblem((problem) => (problem?.id === pending.id ? null : problem));
     setItems((prev) => prev?.map((item) => (item.meta.id === pending.id
       ? { ...item, meta: { ...item.meta, ...pending.settings } }
       : item)) ?? prev);
@@ -294,10 +297,10 @@ export function RecordingsClient() {
     try {
       await deleteRecording(item.meta.id);
     } catch {
-      setStoreProblem("Could not delete that recording. Try again.");
+      setStoreProblem({ id: item.meta.id, text: "Could not delete that recording. Try again." });
       return;
     }
-    setStoreProblem(null);
+    setStoreProblem((problem) => (problem?.id === item.meta.id ? null : problem));
     if (activeId === item.meta.id) close();
     chosenRef.current.delete(item.meta.id);
     URL.revokeObjectURL(item.url);
@@ -324,7 +327,7 @@ export function RecordingsClient() {
         </p>
         {storeProblem && (
           <p role="alert" className="mt-3 text-xs" style={{ color: "var(--color-danger)" }}>
-            {storeProblem}
+            {storeProblem.text}
           </p>
         )}
       </div>

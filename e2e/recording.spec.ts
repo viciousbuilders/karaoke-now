@@ -76,6 +76,25 @@ function voiceTime(page: Page): Promise<number | null> {
   });
 }
 
+// Hit testing skips pointer-events: none, so a point on the pill resolving to something
+// outside it means a tap there lands on the page beneath
+function noticeLetsTapsThrough(page: Page): Promise<boolean> {
+  return page.evaluate(() => {
+    const pill = document.querySelector('[data-testid="recording-notice"]');
+    if (!pill) return false;
+    const box = pill.getBoundingClientRect();
+    const points = [
+      [box.left + box.width / 2, box.top + box.height / 2],
+      [box.left + 3, box.top + 3],
+      [box.right - 3, box.bottom - 3],
+    ];
+    return points.every(([x, y]) => {
+      const hit = document.elementFromPoint(x ?? 0, y ?? 0);
+      return hit !== null && !pill.contains(hit);
+    });
+  });
+}
+
 function voicePaused(page: Page): Promise<boolean | null> {
   return page.evaluate(() => document.querySelector<HTMLAudioElement>('[data-testid="voice-audio"]')?.paused ?? null);
 }
@@ -105,6 +124,7 @@ test("a singer records a turn and listens back to it over the video", async ({ b
   await expect(stopButton(alice)).toContainText(/0:0[3-9]/, { timeout: 15_000 });
   // The live region says the state once; the ticking time stays out of it and out of the button's name
   await expect(stopButton(alice)).toHaveAccessibleName("Stop recording");
+  await expect(stopButton(alice)).toHaveAccessibleDescription(/^Recorded 0:\d\d$/);
   await expect(alice.stage.getByRole("status")).toHaveText("Recording your turn");
   await alice.stage.getByRole("button", { name: "Stop recording", exact: true }).click();
   await expect(alice.page.getByTestId("recording-notice")).toContainText("Saved to My recordings");
@@ -148,9 +168,11 @@ test("a recording keeps going through a mute and saves when the singer leaves th
   await expect(bob.stage.getByRole("heading", { name: "The stage is ready" })).toBeVisible();
   const notice = bob.page.getByTestId("recording-notice");
   await expect(notice).toContainText("Saved to My recordings");
-  // In flow above the room, so it can never sit on a control
-  const [noticeBox, roomBox] = await Promise.all([notice.boundingBox(), bob.stage.boundingBox()]);
-  expect((noticeBox?.y ?? 0) + (noticeBox?.height ?? 0)).toBeLessThanOrEqual(roomBox?.y ?? 0);
+  // The toolbar still answers while the notice floats over the page
+  expect(await noticeLetsTapsThrough(bob.page)).toBe(true);
+  await bob.page.getByRole("button", { name: "Unmute microphone", exact: true }).click();
+  await expect(bob.page.getByRole("button", { name: "Mute microphone", exact: true })).toBeVisible();
+  await expect(notice).toBeVisible();
 
   await expect.poll(async () => (await storedRecordings(bob.page)).filter((r) => r.complete && r.bytes > 0).length).toBe(1);
   const [stored] = await storedRecordings(bob.page);
@@ -176,7 +198,16 @@ test("leaving the room mid-recording saves what was recorded", async ({ browser,
   await recordFor(carol, /0:0[2-9]/);
   await carol.page.getByRole("button", { name: "Exit Room" }).click();
   await expect(carol.page).toHaveURL(/\/$/);
-  await expect(carol.page.getByTestId("recording-notice")).toContainText("Saved to My recordings");
+  const notice = carol.page.getByTestId("recording-notice");
+  await expect(notice).toContainText("Saved to My recordings");
+
+  // Still up after an in-app move to /recordings, and Back to Home under it still works
+  await carol.page.getByRole("link", { name: "My recordings" }).click();
+  await expect(carol.page).toHaveURL(/\/recordings$/);
+  await expect(notice).toBeVisible();
+  expect(await noticeLetsTapsThrough(carol.page)).toBe(true);
+  await carol.page.getByRole("link", { name: "Back to Home" }).click();
+  await expect(carol.page).toHaveURL(/\/$/);
 
   await expect.poll(async () => (await storedRecordings(carol.page)).filter((r) => r.complete && r.bytes > 0).length).toBe(1);
 });
@@ -211,8 +242,29 @@ test("listen back keeps a timing change made just before closing and never plays
   await stage.getByRole("button", { name: "Close listen back" }).click();
   await expect.poll(async () => (await storedRecordings(dana.page))[0]?.syncOffsetMs).toBe(expected);
 
+  // A refused save reopens on the stored value, and its alert stays until that recording saves
+  type PutWindow = Window & { restorePut?: () => void };
+  await dana.page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put;
+    (window as PutWindow).restorePut = () => { IDBObjectStore.prototype.put = put; };
+    IDBObjectStore.prototype.put = () => { throw new DOMException("refused", "QuotaExceededError"); };
+  });
   await card.getByRole("button", { name: "Listen back" }).click();
   await expect(stage).toContainText(`Voice ${expected} ms earlier`);
+  await nudge.click();
+  await stage.getByRole("button", { name: "Close listen back" }).click();
+  const refused = dana.page.getByText("Could not save the voice timing and balance on this device.");
+  await expect(refused).toBeVisible();
+  await card.getByRole("button", { name: "Listen back" }).click();
+  await expect(stage).toContainText(`Voice ${expected} ms earlier`);
+  await dana.page.evaluate(() => (window as PutWindow).restorePut?.());
+  await nudge.click();
+  await stage.getByRole("button", { name: "Close listen back" }).click();
+  await expect.poll(async () => (await storedRecordings(dana.page))[0]?.syncOffsetMs).toBe(expected + 10);
+  await expect(refused).toBeHidden();
+
+  await card.getByRole("button", { name: "Listen back" }).click();
+  await expect(stage).toContainText(`Voice ${expected + 10} ms earlier`);
   await expect.poll(() => voiceTime(dana.page)).toBeGreaterThan(0.5);
   expect(await voicePaused(dana.page)).toBe(false);
 
