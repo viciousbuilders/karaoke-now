@@ -122,7 +122,7 @@ export function useLiveKit(params: UseLiveKitParams): UseLiveKitReturn {
     const dest = ctx.mixDestRef.current;
     if (!audioCtx || !dest || !ctx.mixPubRef.current) return null;
     const settings = ctx.mixMicStreamRef.current?.getAudioTracks()[0]?.getSettings() as { latency?: number } | undefined;
-    return { stream: dest.stream, ctx: audioCtx, micGain: ctx.mixMicGainValueRef.current, inputLatency: settings?.latency };
+    return { stream: dest.stream, ctx: audioCtx, micGain: () => ctx.mixMicGainValueRef.current, inputLatency: settings?.latency };
   }, [ctx]);
 
   // Last, so it watches whichever capture the paths above ended up owning

@@ -113,7 +113,8 @@ export function RecordingsClient() {
         const metas = await listRecordings();
         const loaded = await Promise.all(metas.map(async (meta) => {
           const url = URL.createObjectURL(await readRecordingBlob(meta));
-          urls.push(url);
+          if (cancelled) URL.revokeObjectURL(url);
+          else urls.push(url);
           return { meta, url };
         }));
         if (cancelled) return;

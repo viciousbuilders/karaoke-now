@@ -1,5 +1,4 @@
-// Recordings live in IndexedDB on this device and nowhere else. Chunks are written as
-// the recorder hands them over, so a page that dies mid-song keeps what it had.
+// Chunks are written as the recorder hands them over, so a page that dies mid-song keeps what it had.
 
 import type { ConfigEvent, RecordingConfig, ReportedLatency, TimelineSample } from "./recordingTimeline";
 

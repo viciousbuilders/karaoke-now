@@ -26,6 +26,7 @@ interface UseVoiceRecordingReturn {
   recording: boolean;
   elapsedSec: number;
   savedId: string | null;
+  problem: string | null;
   start: () => void;
   stop: () => void;
   // Call on every player state change, so pauses and seeks land on the timeline exactly
@@ -39,6 +40,7 @@ export function useVoiceRecording({ getVoiceTap, player, active, videoId, title,
   const [recording, setRecording] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [savedId, setSavedId] = useState<string | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
   const sessionRef = useRef<VoiceRecording | null>(null);
   const getVoiceTapRef = useRef(getVoiceTap);
   getVoiceTapRef.current = getVoiceTap;
@@ -54,7 +56,7 @@ export function useVoiceRecording({ getVoiceTap, player, active, videoId, title,
     const session = sessionRef.current;
     if (!session) return;
     const [state, time] = await Promise.all([player.getState(), player.getTime()]);
-    session.mark(time.seconds, state === PLAYING);
+    session.mark(time.seconds, state === PLAYING, (Date.now() - time.readAt) / 1000);
   }, [player]);
 
   const stop = useCallback(() => {
@@ -65,24 +67,28 @@ export function useVoiceRecording({ getVoiceTap, player, active, videoId, title,
     const { videoId: currentVideoId, title: currentTitle, config: currentConfig } = latestRef.current;
     if (sessionRef.current || !mimeType || !currentVideoId) return;
     const tap = getVoiceTapRef.current();
-    if (!tap) return;
-    const session = startVoiceRecording({
+    const session = tap && startVoiceRecording({
       tap,
       mimeType,
       videoId: currentVideoId,
       title: currentTitle,
       config: currentConfig,
-      onSaved: (meta) => setSavedId(meta.id),
+      onSaved: setSavedId,
+      onFailed: () => setProblem("This device could not save the recording"),
       onEnded: () => {
         if (sessionRef.current !== session) return;
         sessionRef.current = null;
         setRecording(false);
       },
     });
-    if (!session) return;
+    if (!session) {
+      setProblem("Recording could not start on this device");
+      return;
+    }
     sessionRef.current = session;
     setRecording(true);
     setSavedId(null);
+    setProblem(null);
     setElapsedSec(0);
     void mark();
   }, [mimeType, mark]);
@@ -106,8 +112,12 @@ export function useVoiceRecording({ getVoiceTap, player, active, videoId, title,
   }, [recording, mark, stop]);
 
   useEffect(() => {
-    if (active) setSavedId(null);
-    else stop();
+    if (!active) {
+      stop();
+      return;
+    }
+    setSavedId(null);
+    setProblem(null);
   }, [active, stop]);
 
   useEffect(() => {
@@ -120,5 +130,5 @@ export function useVoiceRecording({ getVoiceTap, player, active, videoId, title,
 
   useEffect(() => () => sessionRef.current?.stop(), []);
 
-  return { mimeType, recording, elapsedSec, savedId, start, stop, notePlayerState: () => void mark() };
+  return { mimeType, recording, elapsedSec, savedId, problem, start, stop, notePlayerState: () => void mark() };
 }

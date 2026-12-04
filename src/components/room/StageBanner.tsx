@@ -29,7 +29,7 @@ interface StageBannerProps {
   onPause?: () => void;
   onRestart?: () => void;
   // Records this turn on this device; absent when the browser cannot record
-  recorder?: { recording: boolean; elapsedSec: number; savedId: string | null; start: () => void; stop: () => void };
+  recorder?: { recording: boolean; elapsedSec: number; savedId: string | null; problem: string | null; start: () => void; stop: () => void };
   playbackReady?: boolean;
   // Singer-local: own player volume; never broadcast
   onMixMusicGain?: (val: number) => void;
@@ -320,13 +320,15 @@ export function StageBanner({
 
           {onLoadVideo && <VideoUrlInput onLoad={onLoadVideo} label="Change" />}
 
-          {recorder && (recorder.recording || recorder.savedId) && (
-            <p role="status" className="flex items-center gap-2 text-xs" style={{ color: "var(--color-text-secondary)" }}>
+          {recorder && (recorder.recording || recorder.savedId || recorder.problem) && (
+            <p role="status" className="flex items-center gap-2 text-xs" style={{ color: recorder.problem && !recorder.recording ? "var(--color-danger)" : "var(--color-text-secondary)" }}>
               {recorder.recording ? (
                 <>
                   <span className="size-2 shrink-0 animate-pulse rounded-full motion-reduce:animate-none" style={{ background: "var(--color-danger)" }} aria-hidden="true" />
                   <span className="tabular-nums">Recording {formatDuration(recorder.elapsedSec)}</span>
                 </>
+              ) : recorder.problem ? (
+                <span>{recorder.problem}</span>
               ) : (
                 <>
                   <Check size={13} className="shrink-0" style={{ color: "var(--color-success)" }} />

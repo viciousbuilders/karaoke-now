@@ -35,17 +35,14 @@ interface UseVoiceReplayParams {
   track: ReplayTrack | null;
 }
 
-/**
- * Keeps a recorded voice under the video it was sung to. The video is the clock: the
- * voice starts only on the player's own playing state, stops on every other state, and
- * its drift is corrected with the room's policy. Everything lives in refs, so the loop
- * never re-renders the page.
- */
+// The video is the clock: the voice is armed only by the player's own playing event for
+// the current recording, so a load still showing the previous video cannot start it.
 export function useVoiceReplay({ player, playerReady, audioRef, gainRef, track }: UseVoiceReplayParams): { onPlayerState: (state: number) => void } {
   const trackRef = useRef(track);
   trackRef.current = track;
   const persistTicksRef = useRef(0);
   const appliedRef = useRef<{ id: string; music: number; voice: number } | null>(null);
+  const armedIdRef = useRef<string | null>(null);
   const tickRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
@@ -69,12 +66,14 @@ export function useVoiceReplay({ player, playerReady, audioRef, gainRef, track }
       if (!current || !audio) return;
       const state = await player.getState();
       if (!live) return;
-      if (state !== PLAYING) {
+      if (state !== PLAYING || armedIdRef.current !== current.id) {
         if (!audio.paused) audio.pause();
         return;
       }
       const { seconds, readAt } = await player.getTime();
-      if (!live) return;
+      // YouTube's own speed control moves the video clock, so the voice follows that rate
+      const videoRate = await player.getPlaybackRate();
+      if (!live || trackRef.current?.id !== current.id) return;
       const videoTime = seconds + Math.max(0, Date.now() - readAt) / 1000;
       const target = voiceTargetFor(current.runs, videoTime, current.offsetMs, audio.paused ? null : audio.currentTime, current.durationSec);
       if (target === null) {
@@ -85,7 +84,7 @@ export function useVoiceReplay({ player, playerReady, audioRef, gainRef, track }
 
       if (audio.paused) {
         persistTicksRef.current = 0;
-        audio.playbackRate = 1;
+        audio.playbackRate = videoRate;
         audio.currentTime = target;
         void audio.play().catch(() => {});
         return;
@@ -95,14 +94,14 @@ export function useVoiceReplay({ player, playerReady, audioRef, gainRef, track }
       persistTicksRef.current = decision.persistTicks;
       switch (decision.action.kind) {
         case "seek":
-          audio.playbackRate = 1;
+          audio.playbackRate = videoRate;
           audio.currentTime = decision.action.target;
           return;
         case "nudge":
-          if (audio.playbackRate !== decision.action.rate) audio.playbackRate = decision.action.rate;
+          if (audio.playbackRate !== videoRate * decision.action.rate) audio.playbackRate = videoRate * decision.action.rate;
           return;
         case "reset-rate":
-          if (audio.playbackRate !== 1) audio.playbackRate = 1;
+          if (audio.playbackRate !== videoRate) audio.playbackRate = videoRate;
           return;
         case "none":
           return;
@@ -127,6 +126,7 @@ export function useVoiceReplay({ player, playerReady, audioRef, gainRef, track }
 
   const onPlayerState = useCallback((state: number) => {
     if (state === PLAYING) {
+      armedIdRef.current = trackRef.current?.id ?? null;
       tickRef.current?.();
       return;
     }

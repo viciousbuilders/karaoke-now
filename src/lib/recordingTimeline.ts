@@ -1,6 +1,5 @@
-// Pure maths for recorded turns. A recording is the singer's processed voice plus a
-// timeline from recording time to YouTube video time, and the room config that shaped
-// what the singer heard. Nothing here touches a player, a recorder or React.
+// Pure maths for recorded turns: the voice-to-video timeline and the room config that
+// shaped what the singer heard. No player, recorder or React here.
 
 import { VOICE_EFFECTS, type VoiceEffect } from "./voiceEffects";
 import { resolveGains } from "./volumeModel";
@@ -69,11 +68,8 @@ export function recordingFileExtension(mimeType: string): string {
   return "webm";
 }
 
-/**
- * The voice in a recording lags the video it was sung to: the singer heard the music
- * after the output latency, and the voice reached the recorder after the input and
- * graph latency. Positive means the voice plays that much earlier on replay.
- */
+// The singer heard the music late by the output latency and the recorder got the voice
+// late by the input and graph latency; positive plays the voice that much earlier.
 export function latencyOffsetMs({ base, output, input }: ReportedLatency): number {
   const seconds = [base, output, input].reduce<number>(
     (sum, value) => sum + (typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0),
@@ -98,12 +94,8 @@ function median(values: number[]): number {
   return sorted.length % 2 === 0 ? ((sorted[mid - 1] ?? 0) + (sorted[mid] ?? 0)) / 2 : sorted[mid] ?? 0;
 }
 
-/**
- * Splits the samples into stretches of continuous playback. The singer's player is
- * never rate-nudged, so each run has slope 1; its offset is the median of its samples
- * because each position read can be stale by a delivery tick. A pause, a buffer or a
- * jump bigger than RUN_BREAK_S starts a new run.
- */
+// The singer's player is never rate-nudged, so a run has slope 1; its offset is a median
+// because any one position read can be a delivery tick stale.
 export function buildRuns(samples: readonly TimelineSample[], durationSec: number): TimelineRun[] {
   const ordered = samples
     .filter((sample) => Number.isFinite(sample.rec) && Number.isFinite(sample.video))
@@ -135,12 +127,8 @@ export function buildRuns(samples: readonly TimelineSample[], durationSec: numbe
   return runs;
 }
 
-/**
- * Where in the recording the singer was when the video was at `videoTime`. A seek back
- * during the turn makes this multivalued, so the candidate nearest the position already
- * playing wins, and with nothing playing the earliest one does. Null when the video time
- * falls outside every run: nothing was sung to that part of the video.
- */
+// Multivalued after a seek back: the take nearest the voice already playing wins, else
+// the earliest. Null outside every run, where nothing was sung to the video.
 export function recordingPositionFor(
   runs: readonly TimelineRun[],
   videoTime: number,
@@ -161,7 +149,6 @@ export function recordingPositionFor(
   return best;
 }
 
-// Where the voice element should be for the video's current time, or null for silence
 export function voiceTargetFor(
   runs: readonly TimelineRun[],
   videoTime: number,
@@ -178,7 +165,6 @@ export function voiceTargetFor(
   return target;
 }
 
-// Listen back starts the video where the singing started
 export function replayStartVideoTime(runs: readonly TimelineRun[]): number {
   const first = runs[0];
   return first ? Math.max(0, first.recStart + first.offset) : 0;
@@ -220,11 +206,8 @@ export function configAt(snapshot: RecordingConfig, events: readonly ConfigEvent
   return config;
 }
 
-/**
- * Replay through the same local mix model the room used, with the recorded voice
- * standing in as one person at default volume. Effect, wet/dry, mic gain and mute are
- * already in the audio, so only the listening side is applied here.
- */
+// Effect, wet/dry, mic gain and mute are already in the audio. The listening side goes
+// through the room's own mix model, the voice standing in as one person at default volume.
 export function replayLevels(config: RecordingConfig, balanceDb: number): { music: number; voice: number } {
   const gains = resolveGains({
     people: {},
