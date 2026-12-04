@@ -17,7 +17,7 @@ const SHOW_MS = 6000;
 export function RecordingNoticeToast() {
   const notice = useSyncExternalStore(subscribeRecordingNotice, readRecordingNotice, readInitialRecordingNotice);
 
-  // Hiding the page is one way a recording ends, so the countdown only runs while visible
+  // Hiding the page is one way a recording ends, so the 6 s start over each time it is visible again
   useEffect(() => {
     if (!notice) return;
     let timer: ReturnType<typeof setTimeout> | null = null;
@@ -40,6 +40,7 @@ export function RecordingNoticeToast() {
     >
       {notice && (
         <div
+          key={notice.id}
           data-testid="recording-notice"
           className="pointer-events-none flex max-w-md items-center gap-2 rounded-lg px-3 py-2 text-xs shadow-[var(--shadow-elevation-2)]"
           style={{ background: "var(--color-dark-raised)", color: "var(--color-text-secondary)" }}

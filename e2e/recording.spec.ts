@@ -312,3 +312,57 @@ test("a new listen back starts with the first take even after a later take playe
   await expect.poll(() => voicePaused(erin.page)).toBe(false);
   expect(await voiceTime(erin.page)).toBeLessThan(2);
 });
+
+test("a second save in a row is announced again, and a refused save stays flagged until that recording saves", async ({ browser, request }) => {
+  const probe = await probeLiveKitToken(request);
+  test.skip(probe.credentialsMissing, "LiveKit credentials are not configured for this environment");
+  expect(probe.status, probe.body.error ?? "").toBe(200);
+
+  type MarkWindow = Window & { firstNotice?: Element | null; restorePut?: () => void };
+  const fay = await singWithVideo(browser, "Fay");
+  await recordFor(fay, /0:0[1-9]/);
+  await stopButton(fay).click();
+  const notice = fay.page.getByTestId("recording-notice");
+  await expect(notice).toContainText("Saved to My recordings");
+  await fay.page.evaluate(() => { (window as MarkWindow).firstNotice = document.querySelector('[data-testid="recording-notice"]'); });
+
+  // Same text while the first is still up: only a new node makes the status region speak
+  await recordFor(fay, /0:0[1-9]/);
+  expect(await fay.page.evaluate(() => (window as MarkWindow).firstNotice?.isConnected)).toBe(true);
+  await stopButton(fay).click();
+  await expect.poll(() => fay.page.evaluate(() => {
+    const now = document.querySelector('[data-testid="recording-notice"]');
+    return now !== null && now !== (window as MarkWindow).firstNotice;
+  })).toBe(true);
+  await expect(notice).toContainText("Saved to My recordings");
+  await expect.poll(async () => (await storedRecordings(fay.page)).filter((r) => r.complete).length).toBe(2);
+
+  await fay.page.goto("/recordings");
+  const cards = fay.page.getByTestId("recording-card");
+  await expect(cards).toHaveCount(2);
+  const stage = fay.page.getByTestId("listen-back");
+  const refused = fay.page.getByText("Could not save the voice timing and balance on this device.");
+  const nudgeAndClose = async (index: number) => {
+    await cards.nth(index).getByRole("button", { name: "Listen back" }).click();
+    await stage.getByRole("button", { name: "Play the voice 10 ms earlier" }).click();
+    await stage.getByRole("button", { name: "Close listen back" }).click();
+  };
+
+  await fay.page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put;
+    (window as MarkWindow).restorePut = () => { IDBObjectStore.prototype.put = put; };
+    IDBObjectStore.prototype.put = () => { throw new DOMException("refused", "QuotaExceededError"); };
+  });
+  await nudgeAndClose(0);
+  await expect(refused).toBeVisible();
+  await nudgeAndClose(1);
+  await fay.page.evaluate(() => (window as MarkWindow).restorePut?.());
+
+  // The second recording saving does not clear the first one's failure
+  await nudgeAndClose(1);
+  await expect.poll(async () => (await storedRecordings(fay.page)).filter((r) => r.syncOffsetMs !== null).length).toBe(1);
+  await expect(refused).toBeVisible();
+  await nudgeAndClose(0);
+  await expect.poll(async () => (await storedRecordings(fay.page)).filter((r) => r.syncOffsetMs !== null).length).toBe(2);
+  await expect(refused).toBeHidden();
+});

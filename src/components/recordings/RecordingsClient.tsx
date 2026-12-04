@@ -44,6 +44,13 @@ interface ReplaySettings {
   balanceDb: number;
 }
 
+type StoreFailure = "save" | "delete";
+
+const STORE_FAILURE_TEXT: Record<StoreFailure, string> = {
+  save: "Could not save the voice timing and balance on this device.",
+  delete: "Could not delete that recording. Try again.",
+};
+
 interface PendingSave {
   id: string;
   settings: ReplaySettings;
@@ -100,8 +107,8 @@ export function RecordingsClient() {
   const [offsetMs, setOffsetMs] = useState(0);
   const [balanceDb, setBalanceDb] = useState(0);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
-  // Tied to one recording, so only a later write of that same recording clears it
-  const [storeProblem, setStoreProblem] = useState<{ id: string; text: string } | null>(null);
+  // Unresolved store failures by recording: only a later write of that same recording clears one
+  const [storeFailures, setStoreFailures] = useState<ReadonlyMap<string, StoreFailure>>(() => new Map());
   const settingsRef = useRef<ReplaySettings>({ syncOffsetMs: 0, balanceDb: 0 });
   const pendingSaveRef = useRef<PendingSave | null>(null);
   // The newest values chosen per recording, ahead of a save that is still waiting or writing;
@@ -192,6 +199,16 @@ export function RecordingsClient() {
   const { onPlayerState, restart } = useVoiceReplay({ player, playerReady: ready, audioRef, gainRef, track });
   onPlayerStateRef.current = onPlayerState;
 
+  const noteStoreResult = useCallback((id: string, failure: StoreFailure | null) => {
+    setStoreFailures((prev) => {
+      if (failure === null && !prev.has(id)) return prev;
+      const next = new Map(prev);
+      if (failure) next.set(id, failure);
+      else next.delete(id);
+      return next;
+    });
+  }, []);
+
   // The pending save carries its own id and values: by the time a switch flushes it, the
   // active recording and the sliders already belong to the next one.
   const flushSave = useCallback(async () => {
@@ -203,14 +220,14 @@ export function RecordingsClient() {
       await updateRecordingSettings(pending.id, pending.settings);
     } catch {
       if (chosenRef.current.get(pending.id) === pending.settings) chosenRef.current.delete(pending.id);
-      setStoreProblem({ id: pending.id, text: "Could not save the voice timing and balance on this device." });
+      noteStoreResult(pending.id, "save");
       return;
     }
-    setStoreProblem((problem) => (problem?.id === pending.id ? null : problem));
+    noteStoreResult(pending.id, null);
     setItems((prev) => prev?.map((item) => (item.meta.id === pending.id
       ? { ...item, meta: { ...item.meta, ...pending.settings } }
       : item)) ?? prev);
-  }, []);
+  }, [noteStoreResult]);
 
   useEffect(() => () => void flushSave(), [flushSave]);
 
@@ -297,10 +314,10 @@ export function RecordingsClient() {
     try {
       await deleteRecording(item.meta.id);
     } catch {
-      setStoreProblem({ id: item.meta.id, text: "Could not delete that recording. Try again." });
+      noteStoreResult(item.meta.id, "delete");
       return;
     }
-    setStoreProblem((problem) => (problem?.id === item.meta.id ? null : problem));
+    noteStoreResult(item.meta.id, null);
     if (activeId === item.meta.id) close();
     chosenRef.current.delete(item.meta.id);
     URL.revokeObjectURL(item.url);
@@ -325,9 +342,11 @@ export function RecordingsClient() {
           Your voice from the turns you recorded, played back over the song. Saved on this device only, and
           Safari can clear them after 7 days without a visit, so download the ones you want to keep.
         </p>
-        {storeProblem && (
-          <p role="alert" className="mt-3 text-xs" style={{ color: "var(--color-danger)" }}>
-            {storeProblem.text}
+        {storeFailures.size > 0 && (
+          <p role="alert" className="mt-3 space-y-1 text-xs" style={{ color: "var(--color-danger)" }}>
+            {[...new Set(storeFailures.values())].map((failure) => (
+              <span key={failure} className="block">{STORE_FAILURE_TEXT[failure]}</span>
+            ))}
           </p>
         )}
       </div>
