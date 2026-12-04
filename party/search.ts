@@ -1,4 +1,4 @@
-import type * as Party from "partykit/server";
+import { Server } from "partyserver";
 import { recordEnvReader } from "../src/shared/env";
 import { runYouTubeSearch } from "../src/shared/youtubeSearch";
 import {
@@ -11,6 +11,7 @@ import {
   RateLimiter,
 } from "./http";
 import { configurePartyLog } from "./log";
+import type { Env } from "./worker";
 
 // A burst brake only. It is not what protects the YouTube quota and cannot be: 20/min
 // still spends the whole 10k daily budget in an hour, and a single Durable Object's
@@ -24,16 +25,14 @@ const RATE_WINDOW_MS = 60_000;
 // its rate is orders of magnitude below the join path, and one instance is what makes the
 // per-IP brake mean anything at all. The throughput ceiling of a single Durable Object is
 // the accepted cost; move it to a shard key if search ever sits on a hot path.
-export default class SearchEndpoint implements Party.Server {
+export default class SearchEndpoint extends Server<Env> {
   private limiter = new RateLimiter(RATE_LIMIT, RATE_WINDOW_MS);
 
-  constructor(readonly room: Party.Room) {}
-
-  async onRequest(req: Party.Request) {
+  async onRequest(req: Request) {
     // This party has no onStart, so the request is where PARTY_DEBUG arms the gate for
     // its own logs and for the src/shared/ modules it calls.
-    configurePartyLog(this.room.env);
-    const cors = corsFor(req, this.room.env);
+    configurePartyLog(this.env);
+    const cors = corsFor(req, this.env);
     if (!cors.allowed) return forbiddenOrigin(cors.headers);
     if (req.method === "OPTIONS") return preflightResponse(cors.headers);
     if (req.method !== "GET") {
@@ -46,7 +45,7 @@ export default class SearchEndpoint implements Party.Server {
 
     const answer = await runYouTubeSearch(
       new URL(req.url).searchParams,
-      recordEnvReader(this.room.env),
+      recordEnvReader(this.env),
     );
     return jsonResponse(answer.body, answer.status, cors.headers);
   }

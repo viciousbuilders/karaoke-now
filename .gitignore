@@ -4,7 +4,8 @@ generated
 .env
 .env.local
 .vercel
-.partykit/state
+.wrangler
+.dev.vars*
 .tmp
 .tmp/
 .env*

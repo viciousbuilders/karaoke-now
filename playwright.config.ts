@@ -6,7 +6,7 @@ const PARTY_HOST = `localhost:${PARTY_PORT}`;
 const BASE_URL = `http://localhost:${NEXT_PORT}`;
 
 // NEXT_PUBLIC_PARTY_HOST is pinned below so a developer's .env cannot point the
-// browser at the deployed PartyKit while the local one is the server under test.
+// browser at the deployed worker while the local one is the server under test.
 export default defineConfig({
   testDir: "./e2e",
   outputDir: "./test-results",
@@ -35,7 +35,7 @@ export default defineConfig({
   projects: [{ name: "chromium", use: { browserName: "chromium", channel: "chromium" } }],
   webServer: [
     {
-      command: `npx partykit dev --port ${PARTY_PORT}`,
+      command: `npx wrangler dev --port ${PARTY_PORT}`,
       url: `http://${PARTY_HOST}/parties/main/e2e-health`,
       reuseExistingServer: !process.env.CI,
       timeout: 120_000,

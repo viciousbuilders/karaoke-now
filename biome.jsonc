@@ -6,7 +6,7 @@
       "**",
       "!**/node_modules",
       "!.next",
-      "!.partykit",
+      "!.wrangler",
       "!.vercel",
       "!next-env.d.ts",
       "!tsconfig.tsbuildinfo",
@@ -72,7 +72,7 @@
   },
   // `src/shared/` is imported by the client (protocol) and by the server (token minting,
   // Redis, the YouTube key), and `server-only` cannot guard the secret-reading half
-  // because partykit's bundler resolves its browser condition and the worker build breaks.
+  // because wrangler's bundler resolves its browser condition and the worker build breaks.
   // This is that guard: a UI file naming one of these specifiers is the mistake, whether
   // or not the import is currently type-only.
   "overrides": [

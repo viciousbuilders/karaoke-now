@@ -1,13 +1,14 @@
-import type * as Party from "partykit/server";
+import { getServerByName, Server, type Connection, type ConnectionContext } from "partyserver";
 import { clientMessageSchema } from "./types";
 import type { ChatMessage, ClientMessage, ParticipantStatus, RoomState, ServerMessage, VideoState } from "./types";
 import { configurePartyLog, createPartyLogger } from "./log";
+import type { Env } from "./worker";
 
 const log = createPartyLogger("KaraokeRoom");
 
 interface ParticipantEntry {
   name: string;
-  ws: Party.Connection;
+  ws: Connection;
 }
 
 const MAX_CHAT_MESSAGES = 100;
@@ -39,7 +40,7 @@ const STORAGE_KEYS = {
 const YOUTUBE_ID_RE = /^[a-zA-Z0-9_-]{11}$/;
 const CONTROL_CHARS_RE = /[\u0000-\u001F\u007F]/g;
 
-export default class KaraokeRoom implements Party.Server {
+export default class KaraokeRoom extends Server<Env> {
   participants: Map<string, ParticipantEntry> = new Map();
   queue: string[] = [];
   currentSingerId: string | null = null;
@@ -54,7 +55,7 @@ export default class KaraokeRoom implements Party.Server {
   // Admin & password
   adminPeerId: string | null = null;
   passwordHash: string | null = null;
-  pendingAuth: Map<string, { name: string; ws: Party.Connection }> = new Map();
+  pendingAuth: Map<string, { name: string; ws: Connection }> = new Map();
 
   // Admin succession: adminClientId is the localStorage identity of whoever holds the
   // crown, so a refresh can reclaim it while the seat is vacant. Never broadcast.
@@ -82,14 +83,13 @@ export default class KaraokeRoom implements Party.Server {
   // Registry reporting (debounced - max once per 30s)
   private lastRegistryReport = 0;
   private registryTimer: ReturnType<typeof setTimeout> | null = null;
-
-  constructor(readonly room: Party.Room) {}
+  private requestOrigin: string | null = null;
 
   // ── Persistence ─────────────────────────────────────────────
 
   // Runs before the first onConnect/onRequest, so a woken DO already knows who it is
   async onStart() {
-    configurePartyLog(this.room.env);
+    configurePartyLog(this.env);
     await this.hydrate();
   }
 
@@ -97,7 +97,7 @@ export default class KaraokeRoom implements Party.Server {
     if (this.hydrated) return;
     this.hydrated = true;
     try {
-      const stored = await this.room.storage.get([
+      const stored = await this.ctx.storage.get([
         STORAGE_KEYS.roomName,
         STORAGE_KEYS.isPublic,
         STORAGE_KEYS.passwordHash,
@@ -132,8 +132,8 @@ export default class KaraokeRoom implements Party.Server {
   }
 
   private persist(patch: Record<string, unknown>) {
-    void this.room.storage.put(patch).catch((err: unknown) => {
-      log.error(`Failed to persist ${Object.keys(patch).join(", ")} for ${this.room.id}`, err);
+    void this.ctx.storage.put(patch).catch((err: unknown) => {
+      log.error(`Failed to persist ${Object.keys(patch).join(", ")} for ${this.name}`, err);
     });
   }
 
@@ -146,7 +146,7 @@ export default class KaraokeRoom implements Party.Server {
   private getFlags(): Record<string, boolean> {
     if (this.flags) return this.flags;
     const parsed: Record<string, boolean> = {};
-    const raw = this.room.env.FEATURE_FLAGS;
+    const raw = this.env.FEATURE_FLAGS;
     if (typeof raw === "string") {
       for (const part of raw.split(",")) {
         const name = part.trim();
@@ -243,7 +243,7 @@ export default class KaraokeRoom implements Party.Server {
   }
 
   // HTTP health endpoint for monitoring (GET /parties/main/<room-id>)
-  async onRequest(req: Party.Request) {
+  async onRequest(req: Request) {
     if (req.method !== "GET") {
       return new Response("Method not allowed", { status: 405 });
     }
@@ -257,7 +257,8 @@ export default class KaraokeRoom implements Party.Server {
     });
   }
 
-  onConnect(conn: Party.Connection) {
+  onConnect(conn: Connection, ctx: ConnectionContext) {
+    this.requestOrigin ??= new URL(ctx.request.url).origin;
     this.lastPong.set(conn.id, Date.now());
     this.startHeartbeat();
     this.send(conn, { type: "you-joined", peerId: conn.id });
@@ -272,7 +273,7 @@ export default class KaraokeRoom implements Party.Server {
     }, 30_000);
   }
 
-  onMessage(message: string | ArrayBuffer | ArrayBufferView, sender: Party.Connection) {
+  onMessage(sender: Connection, message: string | ArrayBuffer | ArrayBufferView) {
     let raw: unknown;
     try {
       raw = JSON.parse(message as string);
@@ -356,7 +357,7 @@ export default class KaraokeRoom implements Party.Server {
     }
   }
 
-  onClose(conn: Party.Connection) {
+  onClose(conn: Connection) {
     // Clean up pending auth and lastPong for pre-join connections. Auth failures stay:
     // wiping them here is what let a reconnect reset the password rate limit.
     this.pendingAuth.delete(conn.id);
@@ -367,7 +368,7 @@ export default class KaraokeRoom implements Party.Server {
     this.removeParticipant(conn.id);
   }
 
-  onError(conn: Party.Connection, _error: Error) {
+  onError(conn: Connection, _error: unknown) {
     log.error(`Connection error for ${conn.id}`);
     this.pendingAuth.delete(conn.id);
     if (!this.participants.has(conn.id)) {
@@ -407,7 +408,7 @@ export default class KaraokeRoom implements Party.Server {
     // If the room is now empty, drop the session state so the DO can be GC'd cleanly.
     // Room identity (name, listing, password, admin, bans) is persisted and deliberately kept.
     if (this.participants.size === 0) {
-      log.debug(`Room ${this.room.id} is empty - resetting session state`);
+      log.debug(`Room ${this.name} is empty - resetting session state`);
       this.queue = [];
       this.currentSingerId = null;
       this.videoState = null;
@@ -431,13 +432,13 @@ export default class KaraokeRoom implements Party.Server {
       return; // no one to broadcast to
     }
 
-    this.broadcast({ type: "peer-left", peerId });
+    this.broadcastToParticipants({ type: "peer-left", peerId });
     this.broadcastState();
   }
 
   // ── Handlers ────────────────────────────────────────────────
 
-  private handleJoin(sender: Party.Connection, name: string, clientId?: string) {
+  private handleJoin(sender: Connection, name: string, clientId?: string) {
     if (!name || typeof name !== "string" || name.trim().length === 0) {
       this.send(sender, { type: "error", message: "Name is required" });
       return;
@@ -519,7 +520,7 @@ export default class KaraokeRoom implements Party.Server {
     }
 
     // Notify all OTHER connections about the new peer
-    this.broadcast(
+    this.broadcastToParticipants(
       { type: "peer-joined", peerId: sender.id, name: trimmedName },
       sender.id
     );
@@ -528,7 +529,7 @@ export default class KaraokeRoom implements Party.Server {
     this.broadcastState();
   }
 
-  private handleJoinQueue(sender: Party.Connection) {
+  private handleJoinQueue(sender: Connection) {
     if (!this.participants.has(sender.id)) {
       this.send(sender, {
         type: "error",
@@ -552,7 +553,7 @@ export default class KaraokeRoom implements Party.Server {
     this.broadcastState();
   }
 
-  private handleLeaveQueue(sender: Party.Connection) {
+  private handleLeaveQueue(sender: Connection) {
     const idx = this.queue.indexOf(sender.id);
     if (idx !== -1) {
       this.queue.splice(idx, 1);
@@ -568,7 +569,7 @@ export default class KaraokeRoom implements Party.Server {
     this.broadcastState();
   }
 
-  private handleFinishSinging(sender: Party.Connection) {
+  private handleFinishSinging(sender: Connection) {
     if (this.currentSingerId !== sender.id) {
       this.send(sender, {
         type: "error",
@@ -583,7 +584,7 @@ export default class KaraokeRoom implements Party.Server {
     this.broadcastState();
   }
 
-  private handleChat(sender: Party.Connection, text: string) {
+  private handleChat(sender: Connection, text: string) {
     const participant = this.participants.get(sender.id);
     if (!participant) {
       this.send(sender, { type: "error", message: "Must join the room before chatting" });
@@ -607,7 +608,7 @@ export default class KaraokeRoom implements Party.Server {
     }
 
     // Broadcast chat message to all participants
-    this.broadcast({
+    this.broadcastToParticipants({
       type: "chat",
       from: chatMsg.from,
       fromName: chatMsg.fromName,
@@ -629,7 +630,7 @@ export default class KaraokeRoom implements Party.Server {
     if (this.chatMessages.length > MAX_CHAT_MESSAGES) {
       this.chatMessages.shift();
     }
-    this.broadcast({
+    this.broadcastToParticipants({
       type: "chat",
       from: chatMsg.from,
       fromName: chatMsg.fromName,
@@ -638,11 +639,11 @@ export default class KaraokeRoom implements Party.Server {
     });
   }
 
-  private handleReaction(sender: Party.Connection, emoji: string) {
+  private handleReaction(sender: Connection, emoji: string) {
     const participant = this.participants.get(sender.id);
     if (!participant) return;
     if (!ALLOWED_EMOJIS.has(emoji)) return; // reject unknown emojis
-    this.broadcast({
+    this.broadcastToParticipants({
       type: "reaction",
       from: sender.id,
       fromName: participant.name,
@@ -650,7 +651,7 @@ export default class KaraokeRoom implements Party.Server {
     });
   }
 
-  private handleStatusUpdate(sender: Party.Connection, status: ParticipantStatus) {
+  private handleStatusUpdate(sender: Connection, status: ParticipantStatus) {
     if (!this.participants.has(sender.id)) return;
 
     // Cap browser string length to prevent abuse
@@ -670,7 +671,7 @@ export default class KaraokeRoom implements Party.Server {
       }
     }
     // Send lightweight status update instead of full room state
-    this.broadcast({
+    this.broadcastToParticipants({
       type: "participant-status",
       peerId: sender.id,
       status,
@@ -679,7 +680,7 @@ export default class KaraokeRoom implements Party.Server {
 
   // ── Synced video playback ───────────────────────────────────
 
-  private handleVideoLoad(sender: Party.Connection, videoId: string) {
+  private handleVideoLoad(sender: Connection, videoId: string) {
     if (this.currentSingerId !== sender.id) {
       this.send(sender, { type: "error", message: "Only the singer can control playback" });
       return;
@@ -704,7 +705,7 @@ export default class KaraokeRoom implements Party.Server {
     this.broadcastVideoState();
   }
 
-  private handleVideoSync(sender: Party.Connection, playing: boolean, videoTime: number, videoId?: string, stalled?: boolean) {
+  private handleVideoSync(sender: Connection, playing: boolean, videoTime: number, videoId?: string, stalled?: boolean) {
     if (this.currentSingerId !== sender.id) {
       this.send(sender, { type: "error", message: "Only the singer can control playback" });
       return;
@@ -741,7 +742,7 @@ export default class KaraokeRoom implements Party.Server {
     this.broadcastVideoState();
   }
 
-  private handleTimeSync(sender: Party.Connection, t0: number) {
+  private handleTimeSync(sender: Connection, t0: number) {
     if (!Number.isFinite(t0)) return;
     this.send(sender, { type: "time-sync", t0, t1: Date.now() });
   }
@@ -749,7 +750,7 @@ export default class KaraokeRoom implements Party.Server {
   // Point broadcast, not broadcastState(): video-sync fires every ~2s and a full
   // room-state would also re-trigger registry reporting.
   private broadcastVideoState() {
-    this.broadcast({ type: "video-state", video: this.videoState });
+    this.broadcastToParticipants({ type: "video-state", video: this.videoState });
   }
 
   // ── Admin Handlers ──────────────────────────────────────────
@@ -776,7 +777,7 @@ export default class KaraokeRoom implements Party.Server {
       [STORAGE_KEYS.adminClientId]: clientId,
       [STORAGE_KEYS.adminVacatedAt]: null,
     });
-    this.broadcast({ type: "admin-changed", peerId, name });
+    this.broadcastToParticipants({ type: "admin-changed", peerId, name });
     if (isReclaim) this.broadcastSystemChat(`${name} is back as room admin`);
   }
 
@@ -822,7 +823,7 @@ export default class KaraokeRoom implements Party.Server {
         [STORAGE_KEYS.adminClientId]: this.adminClientId,
         [STORAGE_KEYS.adminVacatedAt]: null,
       });
-      this.broadcast({ type: "admin-changed", peerId: id, name: entry.name });
+      this.broadcastToParticipants({ type: "admin-changed", peerId: id, name: entry.name });
       this.broadcastSystemChat(`${entry.name} is now the room admin`);
       this.broadcastState();
       return;
@@ -836,7 +837,7 @@ export default class KaraokeRoom implements Party.Server {
     });
   }
 
-  private handleKick(sender: Party.Connection, targetPeerId: string) {
+  private handleKick(sender: Connection, targetPeerId: string) {
     if (this.adminPeerId !== sender.id) {
       this.send(sender, { type: "error", message: "Only the admin can kick" });
       return;
@@ -862,7 +863,7 @@ export default class KaraokeRoom implements Party.Server {
     this.broadcastSystemChat(`${targetName} was kicked by ${admin.name}`);
   }
 
-  private handleTransferAdmin(sender: Party.Connection, targetPeerId: string) {
+  private handleTransferAdmin(sender: Connection, targetPeerId: string) {
     if (this.adminPeerId !== sender.id) {
       this.send(sender, { type: "error", message: "Only the admin can transfer admin" });
       return;
@@ -881,7 +882,7 @@ export default class KaraokeRoom implements Party.Server {
       [STORAGE_KEYS.adminClientId]: this.adminClientId,
       [STORAGE_KEYS.adminVacatedAt]: null,
     });
-    this.broadcast({ type: "admin-changed", peerId: targetPeerId, name: target.name });
+    this.broadcastToParticipants({ type: "admin-changed", peerId: targetPeerId, name: target.name });
     this.broadcastSystemChat(`${target.name} is now the room admin`);
     this.broadcastState();
   }
@@ -897,7 +898,7 @@ export default class KaraokeRoom implements Party.Server {
     return cleaned || null;
   }
 
-  private handleSetRoomName(sender: Party.Connection, name: string | null) {
+  private handleSetRoomName(sender: Connection, name: string | null) {
     if (this.adminPeerId !== sender.id) {
       this.send(sender, { type: "error", message: "Only the admin can rename the room" });
       return;
@@ -912,7 +913,7 @@ export default class KaraokeRoom implements Party.Server {
     if (this.isPublic) this.doRegistryReport();
   }
 
-  private handleSetPublic(sender: Party.Connection, isPublic: boolean) {
+  private handleSetPublic(sender: Connection, isPublic: boolean) {
     if (this.adminPeerId !== sender.id) {
       this.send(sender, { type: "error", message: "Only the admin can change room listing" });
       return;
@@ -936,7 +937,7 @@ export default class KaraokeRoom implements Party.Server {
     this.broadcastState();
   }
 
-  private handleRemoveFromQueue(sender: Party.Connection, targetPeerId: string) {
+  private handleRemoveFromQueue(sender: Connection, targetPeerId: string) {
     if (this.adminPeerId !== sender.id) {
       this.send(sender, { type: "error", message: "Only the admin can manage the queue" });
       return;
@@ -954,7 +955,7 @@ export default class KaraokeRoom implements Party.Server {
 
   // Mirrors handleFinishSinging exactly: currentSingerId and videoState must both
   // clear before promoteNextSinger or a ghost video keeps playing.
-  private handleSkipSinger(sender: Party.Connection) {
+  private handleSkipSinger(sender: Connection) {
     if (this.adminPeerId !== sender.id) {
       this.send(sender, { type: "error", message: "Only the admin can skip the singer" });
       return;
@@ -970,7 +971,7 @@ export default class KaraokeRoom implements Party.Server {
     this.broadcastState();
   }
 
-  private async handleSetPassword(sender: Party.Connection, password: string | null) {
+  private async handleSetPassword(sender: Connection, password: string | null) {
     if (this.adminPeerId !== sender.id) {
       this.send(sender, { type: "error", message: "Only the admin can set a password" });
       return;
@@ -996,7 +997,7 @@ export default class KaraokeRoom implements Party.Server {
       this.participants.set(peerId, entry);
       this.authFailures.delete(this.authFailureKey(peerId));
       this.claimAdminOnJoin(peerId, entry.name);
-      this.broadcast({ type: "peer-joined", peerId, name: entry.name }, peerId);
+      this.broadcastToParticipants({ type: "peer-joined", peerId, name: entry.name }, peerId);
     }
   }
 
@@ -1023,7 +1024,7 @@ export default class KaraokeRoom implements Party.Server {
     return entry.count;
   }
 
-  private async handleAuth(sender: Party.Connection, password: string) {
+  private async handleAuth(sender: Connection, password: string) {
     const pending = this.pendingAuth.get(sender.id);
     if (!pending) {
       this.send(sender, { type: "error", message: "No pending auth" });
@@ -1036,7 +1037,7 @@ export default class KaraokeRoom implements Party.Server {
       this.authFailures.delete(this.authFailureKey(sender.id));
       this.participants.set(sender.id, pending);
       this.claimAdminOnJoin(sender.id, pending.name);
-      this.broadcast({ type: "peer-joined", peerId: sender.id, name: pending.name }, sender.id);
+      this.broadcastToParticipants({ type: "peer-joined", peerId: sender.id, name: pending.name }, sender.id);
       this.broadcastState();
       return;
     }
@@ -1059,7 +1060,7 @@ export default class KaraokeRoom implements Party.Server {
     this.authFailures.delete(this.authFailureKey(sender.id));
     this.participants.set(sender.id, pending);
     this.claimAdminOnJoin(sender.id, pending.name);
-    this.broadcast({ type: "peer-joined", peerId: sender.id, name: pending.name }, sender.id);
+    this.broadcastToParticipants({ type: "peer-joined", peerId: sender.id, name: pending.name }, sender.id);
     this.broadcastState();
   }
 
@@ -1133,14 +1134,14 @@ export default class KaraokeRoom implements Party.Server {
       type: "room-state",
       state: this.buildRoomState(),
     };
-    this.broadcast(msg);
+    this.broadcastToParticipants(msg);
     this.reportToRegistry();
   }
 
   private isBroadcasting = false;
   private pendingRemovals: string[] = [];
 
-  private broadcast(msg: ServerMessage, excludeId?: string) {
+  private broadcastToParticipants(msg: ServerMessage, excludeId?: string) {
     const raw = JSON.stringify(msg);
     const deadIds: string[] = [];
     this.isBroadcasting = true;
@@ -1166,7 +1167,7 @@ export default class KaraokeRoom implements Party.Server {
     }
   }
 
-  private send(conn: Party.Connection, msg: ServerMessage) {
+  private send(conn: Connection, msg: ServerMessage) {
     try {
       conn.send(JSON.stringify(msg));
     } catch {
@@ -1195,7 +1196,7 @@ export default class KaraokeRoom implements Party.Server {
 
   private registryHeaders(): Record<string, string> {
     const headers: Record<string, string> = { "Content-Type": "application/json" };
-    const token = this.room.env.REGISTRY_TOKEN;
+    const token = this.env.REGISTRY_TOKEN;
     if (typeof token === "string" && token) headers["x-registry-token"] = token;
     return headers;
   }
@@ -1220,26 +1221,28 @@ export default class KaraokeRoom implements Party.Server {
       isLocked: this.passwordHash !== null,
     });
 
-    const registry = this.room.context.parties.registry;
-    if (!registry) return;
-    const stub = registry.get("global");
-    void stub.fetch(`/?room=${encodeURIComponent(this.room.id)}`, {
+    this.registryFetch({
       method: "POST",
       headers: this.registryHeaders(),
       body,
-    }).catch(() => {});
+    });
   }
 
   private deleteFromRegistry() {
     // The entry is gone, so the debounce has nothing left to protect: a room that
     // refills right after emptying should reappear in /browse on the next state.
     this.lastRegistryReport = 0;
-    const registry = this.room.context.parties.registry;
-    if (!registry) return;
-    const stub = registry.get("global");
-    void stub.fetch(`/?room=${encodeURIComponent(this.room.id)}`, {
+    this.registryFetch({
       method: "DELETE",
       headers: this.registryHeaders(),
-    }).catch(() => {});
+    });
+  }
+
+  private registryFetch(init: RequestInit) {
+    if (!this.requestOrigin) return;
+    const url = `${this.requestOrigin}/parties/registry/global?room=${encodeURIComponent(this.name)}`;
+    void getServerByName(this.env.Registry, "global")
+      .then((stub) => stub.fetch(url, init))
+      .catch(() => {});
   }
 }

@@ -1,4 +1,3 @@
-import type * as Party from "partykit/server";
 import { createPartyLogger } from "./log";
 
 const log = createPartyLogger("Party");
@@ -51,7 +50,7 @@ function originMatches(allowlist: string[], origin: string): boolean {
   });
 }
 
-export function isDevHost(req: Party.Request): boolean {
+export function isDevHost(req: Request): boolean {
   try {
     return DEV_HOSTNAMES.has(new URL(req.url).hostname);
   } catch {
@@ -67,7 +66,7 @@ export function isDevHost(req: Party.Request): boolean {
  * native clients have none, and the allowlist has no opinion about them (see the header
  * comment - the rate limit is what stands there).
  */
-export function corsFor(req: Party.Request, env: Record<string, unknown>): CorsDecision {
+export function corsFor(req: Request, env: Record<string, unknown>): CorsDecision {
   const raw = req.headers.get("Origin");
   const origin = raw ? normalizeOrigin(raw) : null;
   const allowlist = parseAllowlist(env);
@@ -97,12 +96,12 @@ export function corsFor(req: Party.Request, env: Record<string, unknown>): CorsD
  * fallback: it is caller-supplied, so one actor would get an unlimited number of buckets
  * by varying it. Without the trusted header a deployed worker buckets everything
  * together rather than letting header-less traffic dilute real per-IP accounting, and
- * `partykit dev` (no edge, so every request looks identical) does not limit at all.
+ * `wrangler dev` (no edge, so every request looks identical) does not limit at all.
  */
-export function rateBucketFor(req: Party.Request): string | null {
+export function rateBucketFor(req: Request): string | null {
+  if (isDevHost(req)) return null;
   const trusted = req.headers.get("CF-Connecting-IP");
   if (trusted) return `ip:${trusted}`;
-  if (isDevHost(req)) return null;
   return "untrusted";
 }
 

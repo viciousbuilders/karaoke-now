@@ -1,4 +1,4 @@
-import type * as Party from "partykit/server";
+import { getServerByName, Server } from "partyserver";
 import { recordEnvReader } from "../src/shared/env";
 import { mintLiveKitToken } from "../src/shared/livekitToken";
 import {
@@ -11,6 +11,7 @@ import {
   RateLimiter,
 } from "./http";
 import { configurePartyLog, createPartyLogger } from "./log";
+import type { Env } from "./worker";
 
 const log = createPartyLogger("Token");
 
@@ -26,20 +27,17 @@ const RATE_WINDOW_MS = 60_000;
 // path is not serialized through a single instance in a single colo.
 // The same minter the legacy /api/livekit-token route runs, so the answer shapes
 // (200 token, 400 validation, 429 exhaustion, 500 misconfiguration) are unchanged.
-export default class TokenEndpoint implements Party.Server {
+export default class TokenEndpoint extends Server<Env> {
   private limiter = new RateLimiter(RATE_LIMIT, RATE_WINDOW_MS);
-
-  constructor(readonly room: Party.Room) {}
 
   // `keyHint=next` writes shared Redis rotation state: enough distinct room codes
   // reporting one key marks it exhausted for every room on it. Room codes are free to
   // invent, so the report is only honoured for a room that has people in it right now,
   // which the main party for this exact id can answer from the same worker.
-  private async roomHasPresence(): Promise<boolean> {
+  private async roomHasPresence(requestUrl: string): Promise<boolean> {
     try {
-      const main = this.room.context.parties.main;
-      if (!main) return true;
-      const res = await main.get(this.room.id).fetch();
+      const main = await getServerByName(this.env.Main, this.name);
+      const res = await main.fetch(new URL(`/parties/main/${this.name}`, requestUrl));
       if (!res.ok) return false;
       const state = (await res.json()) as { participants?: number };
       return (state.participants ?? 0) > 0;
@@ -50,11 +48,11 @@ export default class TokenEndpoint implements Party.Server {
     }
   }
 
-  async onRequest(req: Party.Request) {
+  async onRequest(req: Request) {
     // This party has no onStart, so the request is where PARTY_DEBUG arms the gate for
     // its own logs and for the src/shared/ modules it calls.
-    configurePartyLog(this.room.env);
-    const cors = corsFor(req, this.room.env);
+    configurePartyLog(this.env);
+    const cors = corsFor(req, this.env);
     if (!cors.allowed) return forbiddenOrigin(cors.headers);
     if (req.method === "OPTIONS") return preflightResponse(cors.headers);
     if (req.method !== "GET") {
@@ -69,16 +67,16 @@ export default class TokenEndpoint implements Party.Server {
     const room = params.get("room");
     // The shard is the budget: a token for room B must not be mintable from room A's
     // instance, or the per-room rate limit and the presence check both mean nothing.
-    if (!room || room.toUpperCase() !== this.room.id.toUpperCase()) {
+    if (!room || room.toUpperCase() !== this.name.toUpperCase()) {
       return jsonResponse({ error: "Room code does not match this endpoint" }, 400, cors.headers);
     }
 
     const wantsNextKey = params.get("keyHint") === "next";
-    const keyHint = wantsNextKey && (await this.roomHasPresence()) ? "next" : null;
+    const keyHint = wantsNextKey && (await this.roomHasPresence(req.url)) ? "next" : null;
 
     const answer = await mintLiveKitToken(
       { room, name: params.get("name"), keyHint },
-      recordEnvReader(this.room.env),
+      recordEnvReader(this.env),
     );
     return jsonResponse(answer.body, answer.status, cors.headers);
   }

@@ -1,12 +1,11 @@
 import { describe, expect, it } from "vitest";
-import type * as Party from "partykit/server";
 import { corsFor, rateBucketFor, RateLimiter } from "./http";
 
-const DEPLOYED = "https://karaoke-room.elvistranhere.partykit.dev/parties/token/ABC234";
+const DEPLOYED = "https://karaoke-room.ban-bai.workers.dev/parties/token/ABC234";
 const LOCAL = "http://localhost:1999/parties/token/ABC234";
 
-function request(url: string, headers: Record<string, string> = {}): Party.Request {
-  return new Request(url, { headers }) as unknown as Party.Request;
+function request(url: string, headers: Record<string, string> = {}): Request {
+  return new Request(url, { headers });
 }
 
 describe("corsFor", () => {
@@ -71,7 +70,7 @@ describe("rateBucketFor", () => {
 
   it("does not limit at all on a dev host, where every request looks identical", () => {
     expect(rateBucketFor(request(LOCAL))).toBeNull();
-    expect(rateBucketFor(request(LOCAL, { "CF-Connecting-IP": "8.8.8.8" }))).toBe("ip:8.8.8.8");
+    expect(rateBucketFor(request(LOCAL, { "CF-Connecting-IP": "127.0.0.1" }))).toBeNull();
   });
 });
 

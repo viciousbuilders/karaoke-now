@@ -1,5 +1,6 @@
-import type * as Party from "partykit/server";
+import { Server } from "partyserver";
 import { createPartyLogger } from "./log";
+import type { Env } from "./worker";
 
 const log = createPartyLogger("Registry");
 
@@ -30,10 +31,8 @@ function cleanText(raw: unknown, maxLength: number): string | null {
   return cleaned || null;
 }
 
-export default class Registry implements Party.Server {
+export default class Registry extends Server<Env> {
   rooms: Map<string, RoomEntry> = new Map();
-
-  constructor(readonly room: Party.Room) {}
 
   private purgeExpired() {
     const cutoff = Date.now() - EXPIRY_MS;
@@ -47,8 +46,8 @@ export default class Registry implements Party.Server {
   // Writes are gated on a shared token. The only exemption is the local dev server,
   // where the var is normally unset: a deployed host with no REGISTRY_TOKEN rejects
   // every write rather than leaving the public listing open to anyone.
-  private isAuthorized(req: Party.Request, url: URL): boolean {
-    const token = this.room.env.REGISTRY_TOKEN;
+  private isAuthorized(req: Request, url: URL): boolean {
+    const token = this.env.REGISTRY_TOKEN;
     if (typeof token === "string" && token) {
       return req.headers.get("x-registry-token") === token;
     }
@@ -70,7 +69,7 @@ export default class Registry implements Party.Server {
     if (stalestCode !== null) this.rooms.delete(stalestCode);
   }
 
-  async onRequest(req: Party.Request) {
+  async onRequest(req: Request) {
     const url = new URL(req.url);
     const roomCode = url.searchParams.get("room");
 
