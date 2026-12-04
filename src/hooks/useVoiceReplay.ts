@@ -63,9 +63,14 @@ export function useVoiceReplay({ player, playerReady, audioRef, gainRef, track }
     const tick = async () => {
       const current = trackRef.current;
       const audio = audioRef.current;
-      if (!current || !audio) return;
+      if (!audio) return;
       const state = await player.getState();
       if (!live) return;
+      // A load still pending when listen back closed must never play in the parked box
+      if (!current) {
+        if (state === PLAYING) player.pause();
+        return;
+      }
       if (state !== PLAYING || armedIdRef.current !== current.id) {
         if (!audio.paused) audio.pause();
         return;

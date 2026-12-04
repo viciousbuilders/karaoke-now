@@ -90,6 +90,7 @@ export function RecordingsClient() {
   const [balanceDb, setBalanceDb] = useState(0);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const stageRef = useRef<HTMLElement | null>(null);
   const graphRef = useRef<AudioContext | null>(null);
   const gainRef = useRef<GainNode | null>(null);
   const onPlayerStateRef = useRef<(state: number) => void>(() => {});
@@ -220,10 +221,11 @@ export function RecordingsClient() {
     createPlayer();
     const start = replayStartVideoTime(buildRuns(item.meta.timeline, item.meta.durationMs / 1000));
     player.load(item.meta.videoId, start, true);
+    requestAnimationFrame(() => stageRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
   };
 
   const close = () => {
-    player.pause();
+    if (ready) player.pause();
     audioRef.current?.pause();
     setActiveId(null);
   };
@@ -276,6 +278,7 @@ export function RecordingsClient() {
       {/* The player exists before any tap so it can be built inside one; until a recording
           is open the box is parked off-screen, and it only ever plays while visible. */}
       <section
+        ref={stageRef}
         data-testid="listen-back"
         aria-hidden={!active}
         className={active

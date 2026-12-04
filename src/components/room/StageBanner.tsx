@@ -332,13 +332,7 @@ export function StageBanner({
               ) : (
                 <>
                   <Check size={13} className="shrink-0" style={{ color: "var(--color-success)" }} />
-                  <span>
-                    Saved to{" "}
-                    <a href="/recordings" target="_blank" rel="noopener" className="font-semibold underline underline-offset-4" style={{ color: "var(--color-primary-soft)" }}>
-                      My recordings
-                    </a>{" "}
-                    on this device
-                  </span>
+                  <span>Saved to My recordings on this device</span>
                 </>
               )}
             </p>

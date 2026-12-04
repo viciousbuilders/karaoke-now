@@ -38,6 +38,9 @@ async function singWithVideo(browser: Browser, name: string): Promise<RoomClient
 interface StoredRecording {
   complete: boolean;
   bytes: number;
+  mimeType: string;
+  defaultOffsetMs: number;
+  latency: Record<string, number | undefined>;
   configEvents: { change: Record<string, unknown> }[];
 }
 
@@ -123,10 +126,28 @@ test("a recording keeps going through a mute and saves when the singer leaves th
   await expect.poll(async () => (await storedRecordings(bob.page)).filter((r) => r.complete && r.bytes > 0).length).toBe(1);
   const [stored] = await storedRecordings(bob.page);
   expect(stored?.configEvents.some((event) => event.change.micOn === false)).toBe(true);
+  test.info().annotations.push({
+    type: "recorded",
+    description: JSON.stringify({ mimeType: stored?.mimeType, defaultOffsetMs: stored?.defaultOffsetMs, latency: stored?.latency }),
+  });
 
   await bob.page.goto("/recordings");
   const card = bob.page.getByTestId("recording-card");
   await expect(card).toHaveCount(1);
   expect(Number(await card.getAttribute("data-bytes"))).toBeGreaterThan(0);
   await expect(card.getByTestId("recording-duration")).toHaveText(/0:0[3-9]/);
+});
+
+test("leaving the room mid-recording saves what was recorded", async ({ browser, request }) => {
+  const probe = await probeLiveKitToken(request);
+  test.skip(probe.credentialsMissing, "LiveKit credentials are not configured for this environment");
+  expect(probe.status, probe.body.error ?? "").toBe(200);
+
+  const carol = await singWithVideo(browser, "Carol");
+  await carol.stage.getByRole("button", { name: "Record my turn", exact: true }).click();
+  await expect(carol.stage.getByRole("status")).toHaveText(/Recording 0:0[2-9]/, { timeout: 15_000 });
+  await carol.page.getByRole("button", { name: "Exit Room" }).click();
+  await expect(carol.page).toHaveURL(/\/$/);
+
+  await expect.poll(async () => (await storedRecordings(carol.page)).filter((r) => r.complete && r.bytes > 0).length).toBe(1);
 });
