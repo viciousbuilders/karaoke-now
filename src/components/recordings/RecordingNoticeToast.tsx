@@ -14,9 +14,9 @@ import {
 
 const SHOW_MS = 6000;
 
-// Where the notice sits. None of them may cover a control: the stage line takes the place
-// of the recording timer, the room box is in flow under the header, and the floating one
-// is for pages that host neither.
+// Where the notice sits. None of them may cover a control: the stage pill sits on the
+// singer's video, which takes no input, the room box is in flow under the header, and the
+// floating one is for pages that host neither.
 type Placement = "floating" | "room" | "stage";
 
 const RANK: Record<Placement, number> = { floating: 0, room: 1, stage: 2 };
@@ -59,23 +59,12 @@ export function RecordingNoticeToast({ placement = "floating" }: { placement?: P
     </button>
   );
 
-  if (placement === "stage") {
-    return (
-      <p role="status" className={shown ? "flex items-center gap-2 text-xs" : "sr-only"} style={{ color: "var(--color-text-secondary)" }}>
-        {shown && (
-          <>
-            {icon}
-            <span data-testid="recording-notice">{shown.text}</span>
-          </>
-        )}
-      </p>
-    );
-  }
-
   return (
     <div
       role="status"
-      className={placement === "room" ? undefined : "pointer-events-none fixed inset-x-0 top-[max(env(safe-area-inset-top),0.75rem)] z-50 flex justify-center px-4"}
+      className={placement === "floating"
+        ? "pointer-events-none fixed inset-x-0 top-[max(env(safe-area-inset-top),0.75rem)] z-50 flex justify-center px-4"
+        : undefined}
     >
       {shown && (
         <div

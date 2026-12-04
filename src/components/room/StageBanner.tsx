@@ -4,7 +4,6 @@ import { useState, useEffect } from "react";
 import { useAudioLevel } from "~/hooks/useAudioLevel";
 import type { RoomState } from "~/types/room";
 import { Circle, Crown, Mic, Music, Pencil, SkipForward, Square, Volume2, VolumeX, Plus } from "lucide-react";
-import { RecordingNoticeToast } from "~/components/recordings/RecordingNoticeToast";
 import { formatDuration } from "~/lib/recordingTimeline";
 import { AudioVisualizer } from "./AudioVisualizer";
 import { PlaybackControls } from "./PlaybackControls";
@@ -322,16 +321,10 @@ export function StageBanner({
           {onLoadVideo && <VideoUrlInput onLoad={onLoadVideo} label="Change" />}
 
           {/* The live region changes only when recording starts or stops; the ticking
-              timer sits outside it so a screen reader does not read it every second */}
+              time lives in the Stop button, hidden from its stable accessible name */}
           {recorder && (
             <p role="status" className="sr-only">
               {recorder.recording ? "Recording your turn" : ""}
-            </p>
-          )}
-          {recorder?.recording && (
-            <p className="flex items-center gap-2 text-xs" style={{ color: "var(--color-text-secondary)" }}>
-              <span className="size-2 shrink-0 animate-pulse rounded-full motion-reduce:animate-none" style={{ background: "var(--color-danger)" }} aria-hidden="true" />
-              <span className="tabular-nums">Recording {formatDuration(recorder.elapsedSec)}</span>
             </p>
           )}
           {recorder && !recorder.recording && recorder.problem && (
@@ -339,19 +332,24 @@ export function StageBanner({
               {recorder.problem}
             </p>
           )}
-          {recorder && !recorder.recording && <RecordingNoticeToast placement="stage" />}
 
           <div className={`grid ${recorder ? "grid-cols-2" : "grid-cols-1"} gap-2 pt-1`}>
             {recorder && (
               <button
                 onClick={recorder.recording ? recorder.stop : recorder.start}
-                className="flex min-h-10 cursor-pointer items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold shadow-[var(--shadow-control)] transition-[background-color,filter] duration-150 hover:brightness-125"
+                aria-label={recorder.recording ? "Stop recording" : undefined}
+                className="flex min-h-10 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-3 py-2 text-xs font-semibold shadow-[var(--shadow-control)] transition-[background-color,filter] duration-150 hover:brightness-125"
                 style={{ background: "var(--color-dark-card)", color: recorder.recording ? "var(--color-danger)" : "var(--color-text-secondary)" }}
               >
                 {recorder.recording
-                  ? <Square size={11} fill="currentColor" aria-hidden="true" />
+                  ? <Square size={11} fill="currentColor" aria-hidden="true" className="animate-pulse motion-reduce:animate-none" />
                   : <Circle size={11} fill="currentColor" aria-hidden="true" style={{ color: "var(--color-danger)" }} />}
-                {recorder.recording ? "Stop recording" : "Record my turn"}
+                {recorder.recording ? (
+                  <>
+                    Stop recording
+                    <span className="tabular-nums" aria-hidden="true">{formatDuration(recorder.elapsedSec)}</span>
+                  </>
+                ) : "Record my turn"}
               </button>
             )}
             <button

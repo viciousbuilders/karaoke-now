@@ -966,6 +966,7 @@ export function RoomView({ roomCode, playerName, onRename, onNameRejected }: Roo
               isSinger={isMyTurn}
               showTapToPlay={playbackBlocked && !isMyTurn && !voicePlaybackBlocked}
               onTapToPlay={() => { resumeMixer(); player.play(); track("audio_recover_tapped"); }}
+              notice={isMyTurn && isSinging && recorder.mimeType && !recorder.recording ? <RecordingNoticeToast placement="stage" /> : undefined}
             />
             <VideoProgress player={player} active={roomState.video !== null && playerReady} />
             <div

@@ -11,11 +11,13 @@ interface VideoStageProps {
   isSinger: boolean;
   showTapToPlay?: boolean;
   onTapToPlay?: () => void;
+  // Shown at the top of the picture, which takes no input, so it covers no control
+  notice?: React.ReactNode;
 }
 
 // The player is created once on the audio-unlock gesture and never unmounted, so an
 // empty stage parks the container off-screen instead of destroying the iframe.
-export function VideoStage({ mountRef, hasVideo, ready, embedBlocked, errorCode, isSinger, showTapToPlay = false, onTapToPlay }: VideoStageProps) {
+export function VideoStage({ mountRef, hasVideo, ready, embedBlocked, errorCode, isSinger, showTapToPlay = false, onTapToPlay, notice }: VideoStageProps) {
   const failed = embedBlocked || errorCode !== null;
 
   return (
@@ -38,6 +40,12 @@ export function VideoStage({ mountRef, hasVideo, ready, embedBlocked, errorCode,
       <div className="atmo-frame pointer-events-none absolute inset-0 z-10 rounded-2xl" aria-hidden="true" />
 
       <div className="absolute inset-0 z-10 rounded-2xl" aria-hidden="true" />
+
+      {hasVideo && notice && (
+        <div className="pointer-events-none absolute inset-x-0 top-2 z-30 flex justify-center px-3">
+          {notice}
+        </div>
+      )}
 
       {hasVideo && !failed && ready && showTapToPlay && onTapToPlay && (
         <button

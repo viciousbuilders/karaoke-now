@@ -80,9 +80,14 @@ function voicePaused(page: Page): Promise<boolean | null> {
   return page.evaluate(() => document.querySelector<HTMLAudioElement>('[data-testid="voice-audio"]')?.paused ?? null);
 }
 
-async function recordFor(client: RoomClient, timer: RegExp): Promise<void> {
+// The time is part of the Stop button's text but not of its accessible name
+function stopButton(client: RoomClient) {
+  return client.stage.getByRole("button", { name: "Stop recording", exact: true });
+}
+
+async function recordFor(client: RoomClient, elapsed: RegExp): Promise<void> {
   await client.stage.getByRole("button", { name: "Record my turn", exact: true }).click();
-  await expect(client.stage.getByText(timer)).toBeVisible({ timeout: 15_000 });
+  await expect(stopButton(client)).toContainText(elapsed, { timeout: 15_000 });
   await expect(client.stage.getByRole("status")).toHaveText("Recording your turn");
 }
 
@@ -97,8 +102,9 @@ test("a singer records a turn and listens back to it over the video", async ({ b
 
   const recordedFrom = (await playerTime(alice.page)) ?? 0;
   await record.click();
-  await expect(alice.stage.getByText(/Recording 0:0[3-9]/)).toBeVisible({ timeout: 15_000 });
-  // The live region says the state once; the ticking timer stays out of it
+  await expect(stopButton(alice)).toContainText(/0:0[3-9]/, { timeout: 15_000 });
+  // The live region says the state once; the ticking time stays out of it and out of the button's name
+  await expect(stopButton(alice)).toHaveAccessibleName("Stop recording");
   await expect(alice.stage.getByRole("status")).toHaveText("Recording your turn");
   await alice.stage.getByRole("button", { name: "Stop recording", exact: true }).click();
   await expect(alice.page.getByTestId("recording-notice")).toContainText("Saved to My recordings");
@@ -131,12 +137,12 @@ test("a recording keeps going through a mute and saves when the singer leaves th
   expect(probe.status, probe.body.error ?? "").toBe(200);
 
   const bob = await singWithVideo(browser, "Bob");
-  await recordFor(bob, /Recording 0:0[1-9]/);
+  await recordFor(bob, /0:0[1-9]/);
 
   // exact: "Mute microphone" is a substring of "Unmute microphone"
   await bob.page.getByRole("button", { name: "Mute microphone", exact: true }).click();
   await expect(bob.page.getByRole("button", { name: "Unmute microphone", exact: true })).toBeVisible();
-  await expect(bob.stage.getByText(/Recording 0:0[3-9]/)).toBeVisible({ timeout: 15_000 });
+  await expect(stopButton(bob)).toContainText(/0:0[3-9]/, { timeout: 15_000 });
 
   await bob.stage.getByRole("button", { name: "Finish Turn" }).click();
   await expect(bob.stage.getByRole("heading", { name: "The stage is ready" })).toBeVisible();
@@ -167,7 +173,7 @@ test("leaving the room mid-recording saves what was recorded", async ({ browser,
   expect(probe.status, probe.body.error ?? "").toBe(200);
 
   const carol = await singWithVideo(browser, "Carol");
-  await recordFor(carol, /Recording 0:0[2-9]/);
+  await recordFor(carol, /0:0[2-9]/);
   await carol.page.getByRole("button", { name: "Exit Room" }).click();
   await expect(carol.page).toHaveURL(/\/$/);
   await expect(carol.page.getByTestId("recording-notice")).toContainText("Saved to My recordings");
@@ -181,7 +187,7 @@ test("listen back keeps a timing change made just before closing and never plays
   expect(probe.status, probe.body.error ?? "").toBe(200);
 
   const dana = await singWithVideo(browser, "Dana");
-  await recordFor(dana, /Recording 0:0[5-9]/);
+  await recordFor(dana, /0:0[5-9]/);
   await dana.stage.getByRole("button", { name: "Stop recording", exact: true }).click();
   await expect.poll(async () => (await storedRecordings(dana.page)).filter((r) => r.complete).length).toBe(1);
 
@@ -230,10 +236,10 @@ test("a new listen back starts with the first take even after a later take playe
   // over the video time where listen back starts
   const erin = await singWithVideo(browser, "Erin");
   await expect.poll(() => playerTime(erin.page)).toBeGreaterThan(2);
-  await recordFor(erin, /Recording 0:0[3-9]/);
+  await recordFor(erin, /0:0[3-9]/);
   await erin.stage.getByRole("button", { name: "Restart from the beginning for everyone" }).click();
   await expect.poll(() => playerTime(erin.page)).toBeLessThan(1);
-  await expect(erin.stage.getByText(/Recording 0:0[8-9]/)).toBeVisible({ timeout: 15_000 });
+  await expect(stopButton(erin)).toContainText(/0:0[8-9]/, { timeout: 15_000 });
   await erin.stage.getByRole("button", { name: "Stop recording", exact: true }).click();
   await expect.poll(async () => (await storedRecordings(erin.page)).filter((r) => r.complete).length).toBe(1);
 
