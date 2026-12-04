@@ -165,6 +165,26 @@ describe("startVoiceRecording", () => {
     expect(lastMeta()).toMatchObject({ durationMs: 4000, complete: true });
   });
 
+  it("keeps a take whole when its last chunk lands after the stop fallback finished it", async () => {
+    vi.useFakeTimers();
+    try {
+      const { ctx, session, recorder, onSaved } = startSession();
+      ctx.currentTime = 101;
+      recorder.chunk(10);
+      await vi.advanceTimersByTimeAsync(0);
+      ctx.currentTime = 102;
+      session.stop();
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(onSaved).toHaveBeenCalledTimes(1);
+      expect(lastMeta()).toMatchObject({ bytes: 10, complete: true });
+      recorder.chunk(10);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(lastMeta()).toMatchObject({ bytes: 20, complete: true, durationMs: 2000 });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("reports how much was kept when the store refuses a later chunk", async () => {
     const { ctx, recorder, onSaved, onFailed } = startSession();
     write.mockResolvedValueOnce(undefined).mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("quota"));

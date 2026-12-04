@@ -176,7 +176,8 @@ export function startVoiceRecording({ tap, mimeType, videoId, title, config, onS
 
   recorder.ondataavailable = (event) => {
     if (!event.data || event.data.size === 0) return;
-    void persist({ seq: seq++, blob: event.data });
+    // A chunk that lands after the stop fallback already finished still belongs to a whole take
+    void persist({ seq: seq++, blob: event.data }, finished);
   };
   recorder.onstop = finish;
   recorder.onerror = () => {

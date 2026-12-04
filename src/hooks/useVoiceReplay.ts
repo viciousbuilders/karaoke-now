@@ -39,7 +39,7 @@ interface UseVoiceReplayParams {
 
 // The video is the clock: the voice is armed only by the player's own playing event for
 // the current recording, so a load still showing the previous video cannot start it.
-export function useVoiceReplay({ player, playerReady, audioRef, gainRef, track }: UseVoiceReplayParams): { onPlayerState: (state: number) => void } {
+export function useVoiceReplay({ player, playerReady, audioRef, gainRef, track }: UseVoiceReplayParams): { onPlayerState: (state: number) => void; restart: () => void } {
   const trackRef = useRef(track);
   trackRef.current = track;
   const followRef = useRef<{ id: string | null; follow: VoiceFollow }>({ id: null, follow: VOICE_FOLLOW_RESET });
@@ -152,5 +152,11 @@ export function useVoiceReplay({ player, playerReady, audioRef, gainRef, track }
     audioRef.current?.pause();
   }, [audioRef]);
 
-  return { onPlayerState };
+  // A new listen back starts from the top, so the last take heard is no longer a hint
+  const restart = useCallback(() => {
+    armedIdRef.current = null;
+    followRef.current = { id: null, follow: VOICE_FOLLOW_RESET };
+  }, []);
+
+  return { onPlayerState, restart };
 }

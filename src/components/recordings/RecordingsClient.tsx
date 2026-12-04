@@ -185,7 +185,7 @@ export function RecordingsClient() {
       }
     : null), [activeMeta, runs, offsetMs, balanceDb]);
 
-  const { onPlayerState } = useVoiceReplay({ player, playerReady: ready, audioRef, gainRef, track });
+  const { onPlayerState, restart } = useVoiceReplay({ player, playerReady: ready, audioRef, gainRef, track });
   onPlayerStateRef.current = onPlayerState;
 
   // The pending save carries its own id and values: by the time a switch flushes it, the
@@ -250,6 +250,7 @@ export function RecordingsClient() {
     audio.pause();
 
     void flushSave();
+    restart();
     const settings = {
       syncOffsetMs: clampOffsetMs(item.meta.syncOffsetMs ?? item.meta.defaultOffsetMs),
       balanceDb: clampBalanceDb(item.meta.balanceDb),

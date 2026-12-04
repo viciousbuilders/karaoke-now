@@ -118,7 +118,8 @@ export const YOUTUBE_IFRAME_API_STUB = `
     rate: function () { var p = current(); return p === null ? null : p.getPlaybackRate(); },
     videoId: function () { var p = current(); return p === null ? null : p.videoId; },
     // What the player's own controls do when the viewer starts a suggested video
-    startOther: function (videoId, startSeconds) { var p = current(); if (p !== null) p.loadVideoById(videoId, startSeconds); }
+    startOther: function (videoId, startSeconds) { var p = current(); if (p !== null) p.loadVideoById(videoId, startSeconds); },
+    seek: function (seconds) { var p = current(); if (p !== null) p.seekTo(seconds, true); }
   };
 
   window.YT = { Player: StubPlayer, PlayerState: STATE };

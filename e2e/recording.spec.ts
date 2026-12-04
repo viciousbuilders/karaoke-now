@@ -6,6 +6,7 @@ import {
   playerTime,
   playerVideoId,
   probeLiveKitToken,
+  seekPlayer,
   startOtherVideo,
   uniqueRoomCode,
   type RoomClient,
@@ -109,7 +110,10 @@ test("a singer records a turn and listens back to it over the video", async ({ b
   await expect(card.getByTestId("recording-duration")).toHaveText(/0:0[2-9]/);
   expect(Number(await card.getAttribute("data-bytes"))).toBeGreaterThan(0);
 
+  // Parked before the first tap, so the hidden player can never take keyboard focus
+  await expect(alice.page.getByTestId("listen-back")).toHaveAttribute("inert", "");
   await card.getByRole("button", { name: "Listen back" }).click();
+  await expect(alice.page.getByTestId("listen-back")).not.toHaveAttribute("inert");
   const player = alice.page.getByTestId("listen-back").locator("iframe");
   await expect(player).toBeVisible();
   await expect.poll(() => playerState(alice.page)).toBe(PLAYING);
@@ -204,4 +208,38 @@ test("listen back keeps a timing change made just before closing and never plays
   await dana.page.waitForTimeout(800);
   expect(await voicePaused(dana.page)).toBe(true);
   expect(await voiceTime(dana.page)).toBe(heldAt);
+});
+
+test("a new listen back starts with the first take even after a later take played", async ({ browser, request }) => {
+  const probe = await probeLiveKitToken(request);
+  test.skip(probe.credentialsMissing, "LiveKit credentials are not configured for this environment");
+  expect(probe.status, probe.body.error ?? "").toBe(200);
+
+  // Recording from 0:02, restarting the song and singing past 0:02 again gives two takes
+  // over the video time where listen back starts
+  const erin = await singWithVideo(browser, "Erin");
+  await expect.poll(() => playerTime(erin.page)).toBeGreaterThan(2);
+  await recordFor(erin, /Recording 0:0[3-9]/);
+  await erin.stage.getByRole("button", { name: "Restart from the beginning for everyone" }).click();
+  await expect.poll(() => playerTime(erin.page)).toBeLessThan(1);
+  await expect(erin.stage.getByText(/Recording 0:0[8-9]/)).toBeVisible({ timeout: 15_000 });
+  await erin.stage.getByRole("button", { name: "Stop recording", exact: true }).click();
+  await expect.poll(async () => (await storedRecordings(erin.page)).filter((r) => r.complete).length).toBe(1);
+
+  await erin.page.goto("/recordings");
+  const card = erin.page.getByTestId("recording-card");
+  const stage = erin.page.getByTestId("listen-back");
+  await card.getByRole("button", { name: "Listen back" }).click();
+  await expect.poll(() => voiceTime(erin.page)).toBeGreaterThan(0.3);
+  expect(await voiceTime(erin.page)).toBeLessThan(2);
+
+  // Before 0:02 only the second take exists, so seeking there moves the voice into it
+  await seekPlayer(erin.page, 1);
+  await expect.poll(() => voiceTime(erin.page)).toBeGreaterThan(3);
+  await stage.getByRole("button", { name: "Close listen back" }).click();
+
+  await card.getByRole("button", { name: "Listen back" }).click();
+  await expect.poll(() => playerState(erin.page)).toBe(PLAYING);
+  await expect.poll(() => voicePaused(erin.page)).toBe(false);
+  expect(await voiceTime(erin.page)).toBeLessThan(2);
 });
