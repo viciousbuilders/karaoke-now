@@ -28,6 +28,8 @@ The common practice for every change, shaped by how this repo is actually operat
 
 ## Commands
 
+Node 22.12 or newer is required: wrangler exits on anything older, which breaks `dev:party`, `dev:all`, `deploy:party` and `e2e`.
+
 ```bash
 npm run dev:all          # Next.js (3000) + the worker via wrangler dev (1999) - use this for local dev
 npm run dev              # Next.js only
@@ -225,6 +227,7 @@ Path alias: `~/*` maps to `./src/*`. TypeScript strict mode with `noUncheckedInd
 
 - **Next.js**: Vercel auto-deploys from GitHub on push to main, aliased to `www.karaokenow.co`. If a push produces zero commit statuses, the GitHub webhook was missed (check githubstatus.com): re-trigger with an empty commit once webhooks recover, or `npx vercel --prod --yes` (the CLI is authenticated on this machine) deploys directly.
 - **Worker**: `npm run deploy:party` (`wrangler deploy` of worker `karaoke-room`, served at `karaoke-room.ban-bai.workers.dev`) after `party/` or `src/shared/` changes.
+- **Workers Free plan caps Durable Object duration at 13,000 GB-s per UTC day**, about 28 room-hours in total, because rooms do not hibernate (the 15s heartbeat keeps a room awake while anyone is connected). Past the cap every room socket fails until 00:00 UTC; the fix is the Workers Paid plan, not code.
 - **Worker secrets** via `npx wrangler secret put NAME` (interactive; a piped value has its trailing whitespace trimmed by wrangler): `REGISTRY_TOKEN`, `PARTY_ALLOWED_ORIGINS`, `LIVEKIT_API_KEY`/`_SECRET`/`_URL` (plus `_N` variants), `UPSTASH_REDIS_REST_URL`/`_TOKEN`, `YOUTUBE_API_KEY`. Set them **before** the deploy. `wrangler dev` reads them from `.dev.vars`, or from `.env` when there is no `.dev.vars`.
 - **The LiveKit key variant set on the worker must be byte-identical to Vercel's, gaps included**: `room:<code>:key` stores an index into the scan, so a variant present on one host and missing on the other splits a room across two LiveKit projects. `room:<code>:keyfp` detects the mismatch loudly; it does not fix it.
 - **The worker ships first, and the merge cannot choose otherwise.** `.github/workflows/deploy-worker.yml` fires on `party/**`, `wrangler.jsonc` or `src/shared/**`, deploys with `wrangler deploy`, health-checks `/parties/main/health-probe` then `/parties/token/HEALTH?room=HEALTH&name=healthcheck`, and only then POSTs the Vercel deploy hook, racing Vercel's own git build. Additive protocol changes want that order anyway. A change that needs Vercel-first needs a mechanism: split it across two merges, client-side first.

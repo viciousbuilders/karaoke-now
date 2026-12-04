@@ -64,5 +64,8 @@
   "ct3aMetadata": {
     "initVersion": "7.40.0"
   },
+  "engines": {
+    "node": ">=22.12"
+  },
   "packageManager": "npm@11.7.0"
 }
