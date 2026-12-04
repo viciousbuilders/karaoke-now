@@ -1,5 +1,5 @@
 // The barrier that keeps the LiveKit and Upstash secret readers out of a client bundle.
-// It cannot live in `src/shared/` (partykit's bundler resolves the browser condition and
+// It cannot live in `src/shared/` (wrangler's bundler resolves the browser condition and
 // the worker build breaks), so it sits at the Next boundary instead, alongside the biome
 // rule that stops `src/components` and `src/hooks` naming those modules at all.
 import "server-only";
@@ -30,7 +30,7 @@ async function roomHasPresence(room: string): Promise<boolean> {
   }
 }
 
-// LEGACY: the live endpoint is `/parties/token/<ROOMCODE>` on the PartyKit worker; this
+// LEGACY: the live endpoint is `/parties/token/<ROOMCODE>` on the Cloudflare Worker; this
 // route stays so web clients cached before that switch keep connecting, and as the
 // same-origin fallback for a browser the worker's allowlist refuses. Both call the same
 // minter.

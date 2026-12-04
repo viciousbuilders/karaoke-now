@@ -1,5 +1,5 @@
 /* Karaoke Now service worker: app shell only.
-   Nothing live is ever cached - API routes, PartyKit, LiveKit and YouTube are
+   Nothing live is ever cached - API routes, the worker, LiveKit and YouTube are
    left entirely to the network. */
 
 const VERSION = new URL(self.location.href).searchParams.get("v") ?? "dev";
@@ -20,7 +20,7 @@ const NEVER_CACHE_PATHS = ["/api/", "/parties/"];
 
 // Hosts that must never be intercepted even if they are ever proxied same-origin.
 const NEVER_CACHE_HOSTS = [
-  "partykit.dev",
+  "workers.dev",
   "livekit.cloud",
   "youtube.com",
   "youtube-nocookie.com",

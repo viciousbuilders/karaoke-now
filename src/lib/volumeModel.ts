@@ -91,7 +91,7 @@ export function serializeStoredVolumes(value: StoredVolumes): StoredVolumes {
   return { master: value.master, music: value.music, people };
 }
 
-// Identities stay in the map after their owner drops off the PartyKit roster: their
+// Identities stay in the map after their owner drops off the room roster: their
 // LiveKit track can outlive the WebSocket, and an unmatched chain resets to full gain.
 export function trackIdentities(
   previous: ReadonlyMap<string, string>,
@@ -128,7 +128,7 @@ export function resolveGains({
   const gains: Record<string, number> = {};
 
   // Name keys let a stored mix apply through the mixer's "name-suffix" fallback in the
-  // window between the LiveKit subscription and the first PartyKit state message.
+  // window between the LiveKit subscription and the first room state message.
   for (const [key, mix] of Object.entries(people)) {
     if (!key.startsWith(ANON_KEY_PREFIX)) gains[key] = personGain(mix);
   }

@@ -1,18 +1,18 @@
-name: Deploy PartyKit
+name: Deploy Worker
 
 on:
   push:
     branches: [main]
     paths:
       - 'party/**'
-      - 'partykit.json'
+      - 'wrangler.jsonc'
       # The server bundles the wire protocol, so a schema-only change still ships a worker
       - 'src/shared/**'
 
 # Two merges in quick succession must not deploy out of order, and an in-flight
 # worker deploy must never be cancelled halfway.
 concurrency:
-  group: partykit-deploy
+  group: worker-deploy
   cancel-in-progress: false
 
 jobs:
@@ -23,7 +23,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
 
       - run: npm ci
@@ -34,16 +34,16 @@ jobs:
 
       - run: npm run test
 
-      - name: Deploy to PartyKit
-        run: npx partykit deploy
+      - name: Deploy to Cloudflare
+        run: npx wrangler deploy
         env:
-          PARTYKIT_LOGIN: ${{ secrets.PARTYKIT_LOGIN }}
-          PARTYKIT_TOKEN: ${{ secrets.PARTYKIT_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
 
-      - name: Health check PartyKit
+      - name: Health check the worker
         run: |
           for ATTEMPT in 1 2 3; do
-            RESPONSE=$(curl -sL --max-time 15 -w "\n%{http_code}" https://karaoke-room.elvistranhere.partykit.dev/parties/main/health-probe || true)
+            RESPONSE=$(curl -sL --max-time 15 -w "\n%{http_code}" https://karaoke-room.ban-bai.workers.dev/parties/main/health-probe || true)
             HTTP_CODE=$(echo "$RESPONSE" | tail -1)
             HTTP_CODE=${HTTP_CODE:-000}
             BODY=$(echo "$RESPONSE" | head -1)
@@ -64,11 +64,11 @@ jobs:
       # The room party needs no secrets, so the probe above proves nothing about the token
       # endpoint, whose entire dependency on worker-side LIVEKIT_* and UPSTASH_* is new. A
       # paramless request 400s before the credential check, so this names a real room code
-      # and demands a real token: a worker missing `partykit env add` answers 500 here and
+      # and demands a real token: a worker missing `wrangler secret put` answers 500 here and
       # the Vercel hook below never fires against it.
       - name: Health check the token endpoint
         run: |
-          URL="https://karaoke-room.elvistranhere.partykit.dev/parties/token/HEALTH?room=HEALTH&name=healthcheck"
+          URL="https://karaoke-room.ban-bai.workers.dev/parties/token/HEALTH?room=HEALTH&name=healthcheck"
           for ATTEMPT in 1 2 3; do
             HTTP_CODE=$(curl -sL --max-time 15 -o /tmp/token-probe.json -w "%{http_code}" "$URL" || echo 000)
             if [ "$HTTP_CODE" -eq 200 ]; then
@@ -78,7 +78,7 @@ jobs:
             echo "::warning::Token endpoint attempt $ATTEMPT returned HTTP $HTTP_CODE - $(head -c 200 /tmp/token-probe.json 2>/dev/null)"
             sleep 10
           done
-          echo "::error::Token endpoint failed with HTTP $HTTP_CODE. Check partykit env add for LIVEKIT_API_KEY, LIVEKIT_API_SECRET and LIVEKIT_URL."
+          echo "::error::Token endpoint failed with HTTP $HTTP_CODE. Check wrangler secret put for LIVEKIT_API_KEY, LIVEKIT_API_SECRET and LIVEKIT_URL."
           exit 1
 
       - name: Trigger Vercel deploy hook

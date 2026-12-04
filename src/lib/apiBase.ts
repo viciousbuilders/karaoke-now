@@ -1,5 +1,5 @@
 // Every HTTP call the app makes to our own backend goes through here. The base is the
-// PartyKit host the room socket already uses, so a client that can reach the room can
+// worker host the room socket already uses, so a client that can reach the room can
 // reach the token and search endpoints, with no Next origin in the path.
 //
 // The Next routes under /api are the fallback, not dead weight: they answer for shells

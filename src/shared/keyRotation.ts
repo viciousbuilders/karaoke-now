@@ -26,7 +26,7 @@
  * has live participants (`party/token.ts`).
  *
  * Runtime-agnostic on purpose: the env and the Redis client are passed in, so the
- * Next route and the PartyKit worker run the same rotation rather than two copies. The
+ * Next route and the worker run the same rotation rather than two copies. The
  * two hosts read two separate env stores, so `room:<code>:keyfp` pins which key the
  * stored index resolved to and a mismatch reassigns instead of splitting the room.
  *
@@ -76,7 +76,7 @@ function hashRoomToKey(room: string, total: number): number {
 
 /**
  * The room mapping stores an *index* into `getKeySets(env)`, and that index is now
- * resolved against two independently managed env stores (Vercel's and PartyKit's). A
+ * resolved against two independently managed env stores (Vercel's and the worker's). A
  * variant present on one host and missing on the other shifts every later index, so index
  * 1 means a different LiveKit project per host and the two halves of one room silently
  * cannot hear each other. The fingerprint is written beside the mapping and rechecked on

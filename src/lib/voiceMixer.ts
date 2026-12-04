@@ -5,7 +5,7 @@
  *   source -> personGain -> masterBus -> duck -> limiter -> output
  *
  * INVARIANT: every value in this module is local to this device. Nothing here is
- * ever broadcast over PartyKit or LiveKit, so one listener's mix cannot move another's.
+ * ever broadcast over the worker or LiveKit, so one listener's mix cannot move another's.
  *
  * The page's short UI sounds (stage chime, reaction pops) render into this context too,
  * on their own bus: they were two module-level contexts that were never closed, and a

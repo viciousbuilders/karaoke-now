@@ -22,8 +22,8 @@ The March plan (2026-03-30) was ~80% shipped. This completes it and fixes four c
 
 - `roomName` and `isPublic` become admin-owned RoomState fields, settable at creation and later. Name shows in the room header and on browse cards, sanitized server-side.
 - Private by default: rooms reach the registry only when the admin enables "Show in Browse".
-- Registry gains the name field, a keepalive tied to the heartbeat so live rooms never expire out of the list, fresher current-song reporting, and a shared write token via PartyKit env (check skipped when the env var is absent, so local dev works).
+- Registry gains the name field, a keepalive tied to the heartbeat so live rooms never expire out of the list, fresher current-song reporting, and a shared write token via the worker env (check skipped when the env var is absent, so local dev works).
 - Admin succession: on admin disconnect the seat goes vacant for a 45s grace window; a rejoining connection with the same localStorage `clientId` reclaims it (a refresh no longer loses the room), otherwise the earliest remaining joiner inherits. Manual transfer unchanged.
 - Kick becomes a `clientId` ban so reopening the URL does not defeat it.
 - New admin powers: room rename, listing toggle, remove-from-queue, and skip-singer (confirm dialog, announced in chat, clears the same state as the natural turn-end paths). Queue reordering deferred.
-- All protocol changes additive; PartyKit deploys before Vercel as usual.
+- All protocol changes additive; the worker deploys before Vercel as usual.

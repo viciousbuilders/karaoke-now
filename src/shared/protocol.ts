@@ -1,7 +1,7 @@
 import { z } from "zod";
 
-// Single source of truth for the PartyKit wire protocol. The server imports it with a
-// relative path (partykit's bundler has no `~` alias); the client goes through `~/shared/protocol`.
+// Single source of truth for the room wire protocol. The worker imports it with a
+// relative path; the client goes through `~/shared/protocol`.
 
 export const participantSchema = z.object({
   id: z.string(),

@@ -1,10 +1,10 @@
 # Karaoke Now - Sing Together Online
 
 [![Vercel](https://github.com/viciousbuilders/karaoke-now/actions/workflows/health-vercel.yml/badge.svg)](https://github.com/viciousbuilders/karaoke-now/actions/workflows/health-vercel.yml)
-[![PartyKit](https://github.com/viciousbuilders/karaoke-now/actions/workflows/health-partykit.yml/badge.svg)](https://github.com/viciousbuilders/karaoke-now/actions/workflows/health-partykit.yml)
+[![Worker](https://github.com/viciousbuilders/karaoke-now/actions/workflows/health-worker.yml/badge.svg)](https://github.com/viciousbuilders/karaoke-now/actions/workflows/health-worker.yml)
 [![Upstash](https://github.com/viciousbuilders/karaoke-now/actions/workflows/health-upstash.yml/badge.svg)](https://github.com/viciousbuilders/karaoke-now/actions/workflows/health-upstash.yml)
 [![LiveKit](https://img.shields.io/endpoint?url=https%3A%2F%2Fgist.githubusercontent.com%2Felvistranhere%2F9578abf10f65c07ec2e82f6e272255b3%2Fraw%2Flivekit-health.json)](https://github.com/viciousbuilders/karaoke-now/actions/workflows/health-livekit.yml)
-[![Deploy PartyKit](https://github.com/viciousbuilders/karaoke-now/actions/workflows/deploy-partykit.yml/badge.svg)](https://github.com/viciousbuilders/karaoke-now/actions/workflows/deploy-partykit.yml)
+[![Deploy Worker](https://github.com/viciousbuilders/karaoke-now/actions/workflows/deploy-worker.yml/badge.svg)](https://github.com/viciousbuilders/karaoke-now/actions/workflows/deploy-worker.yml)
 
 Real-time online karaoke rooms. Join with a code, put a YouTube video on stage, and sing with friends.
 
@@ -12,8 +12,8 @@ Real-time online karaoke rooms. Join with a code, put a YouTube video on stage, 
 
 - **Frontend**: Next.js 15, React, Tailwind CSS, TypeScript
 - **Audio**: LiveKit SFU (WebRTC), Web Audio API
-- **Signaling**: PartyKit (Cloudflare Durable Objects)
-- **Deploy**: Vercel + PartyKit Cloud
+- **Signaling**: Cloudflare Worker (Durable Objects via PartyServer)
+- **Deploy**: Vercel + Cloudflare Workers
 
 ## Features
 
@@ -33,7 +33,7 @@ Real-time online karaoke rooms. Join with a code, put a YouTube video on stage, 
 
 ```bash
 npm install
-cp .env.example .env  # add your LiveKit + PartyKit credentials
+cp .env.example .env  # add your LiveKit credentials
 npm run dev
 ```
 
@@ -44,20 +44,21 @@ LIVEKIT_API_KEY=
 LIVEKIT_API_SECRET=
 LIVEKIT_URL=wss://your-project.livekit.cloud
 NEXT_PUBLIC_LIVEKIT_URL=wss://your-project.livekit.cloud
-NEXT_PUBLIC_PARTY_HOST=your-project.partykit.dev
+NEXT_PUBLIC_PARTY_HOST=karaoke-room.your-subdomain.workers.dev
 ```
 
-### PartyKit secrets
+### Worker secrets
 
-The public room listing is write-gated on a shared token. Set it once per deployed
-project, before `npm run deploy:party`:
+The worker deploys with `npm run deploy:party` (`wrangler deploy`). The public room
+listing is write-gated on a shared token. Set it once per deployed worker, before the deploy:
 
 ```bash
-partykit env add REGISTRY_TOKEN   # any long random string
+npx wrangler secret put REGISTRY_TOKEN   # any long random string
 ```
 
 Without it, a deployed registry rejects every write and `/browse` stays empty. Local
-dev needs nothing: writes from `localhost` are exempt.
+dev needs nothing: writes from `localhost` are exempt. `wrangler dev` reads local
+values from `.dev.vars`, or from `.env` when there is no `.dev.vars`.
 
 ## Architecture
 
@@ -68,8 +69,8 @@ Browser A (Singer)                       Browser B (Listener)
   |                             |          |-- Auto voice-sync offset
   |                             +-> voice track -> LiveKit SFU
   |-- Own YouTube IFrame player (clock authority)
-  |     video-load / video-sync -> PartyKit -> video-state -> every client
-  +-- PartyKit (room state, chat, queue, clock sync)
+  |     video-load / video-sync -> Worker -> video-state -> every client
+  +-- Worker (room state, chat, queue, clock sync)
 ```
 
 Only voice travels over LiveKit. Each client plays the same YouTube video locally

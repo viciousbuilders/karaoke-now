@@ -6,7 +6,7 @@ applyTo: "**"
 
 ## Project Context
 
-Real-time karaoke room app. The singer's mic runs through a Web Audio effect chain and is published as one voice-only LiveKit track. Music never crosses LiveKit: every client plays the same YouTube video locally, kept in step through PartyKit. Next.js 15 frontend.
+Real-time karaoke room app. The singer's mic runs through a Web Audio effect chain and is published as one voice-only LiveKit track. Music never crosses LiveKit: every client plays the same YouTube video locally, kept in step through the Cloudflare Worker (Durable Objects via PartyServer). Next.js 15 frontend.
 
 ## Critical: Voice Pipeline
 
@@ -17,7 +17,7 @@ The singer's audio pipeline (`startSinging` → `AudioContext` → `publishTrack
 `useVideoSync.ts` corrects drift against `videoTime + (estimatedServerNow - wallTime)/1000 - offsetSec`. When reviewing it, check:
 
 - The loop stays on refs and a single `setInterval`. Anything that makes it call `setState` per tick re-renders the player and is a bug.
-- `wallTime` is stamped by the PartyKit server on receipt, never by the singer's `Date.now()`. A client-stamped `wallTime` silently breaks every listener whose clock is off.
+- `wallTime` is stamped by the worker on receipt, never by the singer's `Date.now()`. A client-stamped `wallTime` silently breaks every listener whose clock is off.
 - Rate nudges stay inside `[0.95, 1.05]`, and support is judged a tick later, never by reading `getPlaybackRate()` right after setting it: the iframe reports the applied rate only after a round trip.
 - When rate control is unavailable, sub-threshold drift is left alone. Seeking it away every tick rebuffers, which manufactures the next tick's drift.
 - `usePartyClock` must not piggyback on the ping/pong heartbeat: the server evicts a connection after 40s without a pong.
@@ -43,10 +43,10 @@ The singer's audio pipeline (`startSinging` → `AudioContext` → `publishTrack
 2. **Gain node lifecycle**: Any code that sets `gain.value` must consider auto-mix (`setTargetAtTime` ramps). Direct `gain.value = x` cancels ramps — this is correct behavior.
 3. **MediaStream cleanup**: Every `getUserMedia` call must have a corresponding `track.stop()` in all code paths (success, error, unmount).
 4. **AudioContext cleanup**: Every `new AudioContext()` must have `ctx.close()` in cleanup.
-5. **`Number.isFinite` validation**: Any numeric values from PartyKit messages must be validated before use in Web Audio (NaN poisons `AudioParam`).
+5. **`Number.isFinite` validation**: Any numeric values from worker messages must be validated before use in Web Audio (NaN poisons `AudioParam`).
 6. **Mute-all state**: `mutedBySinger` is server-persisted in `RoomState`. Check that it's cleared on singer change and survives reconnects.
-7. **Late joiners**: anything added to `RoomState` must also be defaulted in `useRoomState.ts`'s room-state block, because PartyKit deploys separately from Vercel.
-8. **Protocol compatibility**: PartyKit deploys before Vercel, so server messages keep every field old clients still read (`mix-adjust` ships `music` for pre-YouTube clients).
+7. **Late joiners**: anything added to `RoomState` must also be defaulted in `useRoomState.ts`'s room-state block, because the worker deploys separately from Vercel.
+8. **Protocol compatibility**: The worker deploys before Vercel, so server messages keep every field old clients still read (`mix-adjust` ships `music` for pre-YouTube clients).
 
 ## What NOT to Flag
 

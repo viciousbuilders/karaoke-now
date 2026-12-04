@@ -8,7 +8,7 @@ import { createSharedLogger } from "./log";
 
 const log = createSharedLogger("LiveKitToken");
 
-// LiveKit token minting with Redis-backed key rotation, shared by the PartyKit
+// LiveKit token minting with Redis-backed key rotation, shared by the worker
 // endpoint and the legacy Next route so both answer with identical shapes.
 // See docs/IDEOLOGY.md for full architecture documentation.
 

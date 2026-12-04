@@ -8,7 +8,7 @@ import { runYouTubeSearch } from "~/shared/youtubeSearch";
 // Re-exported for shells cached before `YouTubeSearchResult` moved to `~/lib/youtube`.
 export type { YouTubeSearchResult } from "~/lib/youtube";
 
-// LEGACY: the live endpoint is `/parties/search/global` on the PartyKit worker; this route
+// LEGACY: the live endpoint is `/parties/search/global` on the Cloudflare Worker; this route
 // stays so web clients cached before that switch keep searching. Both call the same lookup.
 export async function GET(request: Request) {
   const answer = await runYouTubeSearch(new URL(request.url).searchParams, processEnvReader());

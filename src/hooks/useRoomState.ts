@@ -130,7 +130,7 @@ export function useRoomState({
         sendRef.current?.({ type: "pong" });
         return;
       case "room-state": {
-        // Defensive defaults for fields that may be missing from older PartyKit servers
+        // Defensive defaults for fields that may be missing from older worker builds
         const state = {
           ...msg.state,
           chatMessages: msg.state.chatMessages ?? [],

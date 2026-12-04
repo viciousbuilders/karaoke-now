@@ -98,18 +98,18 @@ pnpm workspaces plus Turborepo is right for you. Nx only earns its configuration
 
 ```
 apps/web        Next.js 15
-apps/party      PartyKit worker (currently party/)
+apps/party      Cloudflare Worker (currently party/)
 packages/protocol   Zod message schemas + inferred RoomState types
 packages/core       sync math, volume model, port interfaces (no React, no DOM)
 ```
 
-**Sequencing caution:** do not start with the workspace. Start with `shared/protocol/` and `shared/core/` as plain directories referenced by both tsconfig path aliases (you already have `~/*` → `./src/*`). Verify PartyKit's bundler resolves them cleanly before you introduce pnpm workspace protocol links, because `npx partykit deploy` bundling of workspace dependencies is the kind of thing that eats a day. Promote to a real workspace only once both packages exist and the boundary has held for a few weeks.
+**Sequencing caution:** do not start with the workspace. Start with `shared/protocol/` and `shared/core/` as plain directories referenced by both tsconfig path aliases (you already have `~/*` → `./src/*`). Verify wrangler's bundler resolves them cleanly before you introduce pnpm workspace protocol links, because `wrangler deploy` bundling of workspace dependencies is the kind of thing that eats a day. Promote to a real workspace only once both packages exist and the boundary has held for a few weeks.
 
 ### Capacitor prep: collapse two backends into one
 
 Capacitor needs a static bundle, which means `output: 'export'` and the loss of route handlers and server actions from the wrapped app ([Next.js + Capacitor](https://capgo.app/blog/building-a-native-mobile-app-with-nextjs-and-capacitor/)). You have three server surfaces: `/api/livekit-token`, `/api/youtube-search`, and `/api/trpc`.
 
-The usual advice is "extract them into a separate deployable." Your version is better: **move them onto the PartyKit Cloudflare Worker you already own.** Every client already holds an open connection there, `/browse` already talks to the registry party directly from the client via `NEXT_PUBLIC_PARTY_HOST`, and your Upstash-backed key rotation is REST-based so it runs on Workers unchanged. That collapses your backend count from two to one, makes the Next.js app genuinely static (faster, cheaper, CDN-only), and largely dissolves the deploy-ordering constraint in §4. Two things to verify before committing: `livekit-server-sdk`'s `AccessToken` signing under the Workers runtime, and whether tRPC is worth keeping at all given `roomRouter` contains only `generateCode` and `validateCode`, which are 15 lines of pure function that don't need a server.
+The usual advice is "extract them into a separate deployable." Your version is better: **move them onto the Cloudflare Worker you already own.** Every client already holds an open connection there, `/browse` already talks to the registry party directly from the client via `NEXT_PUBLIC_PARTY_HOST`, and your Upstash-backed key rotation is REST-based so it runs on Workers unchanged. That collapses your backend count from two to one, makes the Next.js app genuinely static (faster, cheaper, CDN-only), and largely dissolves the deploy-ordering constraint in §4. Two things to verify before committing: `livekit-server-sdk`'s `AccessToken` signing under the Workers runtime, and whether tRPC is worth keeping at all given `roomRouter` contains only `generateCode` and `validateCode`, which are 15 lines of pure function that don't need a server.
 
 While you're there: `/api/livekit-token` is an unauthenticated GET that mints a room token for any valid-format code. That's tolerable behind same-origin on the web; exposing it cross-origin for a `capacitor://localhost` shell widens it. Add an origin allowlist and a rate limit as part of the move, not after.
 
@@ -164,19 +164,19 @@ The prerequisite for trunk-based development is feature flags, which you have ze
 
 The standard advice is Flipt/Unleash/GrowthBook/PostHog ([OSS LaunchDarkly alternatives](https://www.growthbook.io/insights/open-source-alternatives-to-launchdarkly)). For you that's the wrong shape, for a specific reason: **your flags need to be room-scoped, not user-scoped.** A per-user flag in a multiplayer room means one participant gets the new sync algorithm and the others don't, which for a synchronized-playback app is a correctness bug, not an experiment.
 
-You already broadcast a server-owned `RoomState` from a Durable Object to every client in a room. Add `features: Record<string, boolean>`, defaulted from PartyKit env vars, overridable per room by an admin for dogfooding. An afternoon of work, exactly matched to your topology, no vendor, and it composes with the admin lifecycle you just shipped. Revisit PostHog's free tier only if you want product analytics and session replay anyway, in which case flags come along for free.
+You already broadcast a server-owned `RoomState` from a Durable Object to every client in a room. Add `features: Record<string, boolean>`, defaulted from worker env vars, overridable per room by an admin for dogfooding. An afternoon of work, exactly matched to your topology, no vendor, and it composes with the admin lifecycle you just shipped. Revisit PostHog's free tier only if you want product analytics and session replay anyway, in which case flags come along for free.
 
-### The PartyKit-before-Vercel constraint
+### The worker-before-Vercel constraint
 
 Your CLAUDE.md rule is "deploy PartyKit before Vercel; the protocol is additive so old clients keep working during the gap." **That ordering is not actually enforced.** `.github/workflows/deploy-partykit.yml` fires on push to `main` filtered to `party/**` and `partykit.json`, and Vercel's git integration fires on the same push. They run concurrently. PartyKit usually wins because it deploys faster than a Next.js build, but that's luck, not ordering. Worse, a PR touching both `src/` and `party/` starts both at the same instant.
 
 Three fixes, in increasing order of commitment:
 
-1. **Today, free:** add `concurrency: { group: partykit-deploy, cancel-in-progress: false }` to the workflow so two merges in quick succession cannot deploy out of order. Add a PR-template checkbox: "protocol change is additive (new optional fields / new message types only)."
-2. **When the additive discipline stops holding:** disable Vercel's automatic git deploys, and have the PartyKit workflow deploy the worker, wait for a health check against `/parties/main/health`, then fire a Vercel deploy hook. Real ordering, ~20 lines of YAML. Do this the first time you want a breaking protocol change, or the moment `packages/protocol` makes breaking changes feel safe (it will, and that's the trap: a shared schema package makes it *easier* to change both sides at once and forget the deploy gap).
+1. **Today, free:** add `concurrency: { group: worker-deploy, cancel-in-progress: false }` to the workflow so two merges in quick succession cannot deploy out of order. Add a PR-template checkbox: "protocol change is additive (new optional fields / new message types only)."
+2. **When the additive discipline stops holding:** disable Vercel's automatic git deploys, and have the deploy workflow deploy the worker, wait for a health check against `/parties/main/health`, then fire a Vercel deploy hook. Real ordering, ~20 lines of YAML. Do this the first time you want a breaking protocol change, or the moment `packages/protocol` makes breaking changes feel safe (it will, and that's the trap: a shared schema package makes it *easier* to change both sides at once and forget the deploy gap).
 3. **Best, and it makes the problem mostly vanish:** the §2 backend consolidation. If the API routes move to the Worker and the Next.js app becomes a static CDN bundle, the ordering question collapses to "deploy the worker, then push the static bundle," which is naturally ordered because static assets are backward-compatible with an already-updated server.
 
-Separately, Cloudflare Workers now supports gradual deployments with per-version analytics and **Version Affinity**, which pins a session to one version so a live karaoke room doesn't flip mid-song ([Workers production safety](https://blog.cloudflare.com/workers-production-safety/)). That is precisely tuned to your highest-risk deploy surface: changing Durable Object room-state logic while people are singing. Whether PartyKit's deploy path exposes this is worth 30 minutes of investigation; if it does, use it for every `party/index.ts` state-machine change.
+Separately, Cloudflare Workers now supports gradual deployments with per-version analytics and **Version Affinity**, which pins a session to one version so a live karaoke room doesn't flip mid-song ([Workers production safety](https://blog.cloudflare.com/workers-production-safety/)). That is precisely tuned to your highest-risk deploy surface: changing Durable Object room-state logic while people are singing. Whether the worker's deploy path exposes this is worth 30 minutes of investigation; if it does, use it for every `party/index.ts` state-machine change.
 
 ### Release cadence once a store binary exists
 
@@ -190,9 +190,9 @@ GitHub Actions driving Fastlane (`match` for signing, TestFlight and Play intern
 
 ### Ownership: no platform silos
 
-With three people, any strict platform split means every surface has exactly one person who can debug it ([software silos](https://spin.atomicobject.com/software-silos/)). Your surfaces are already tightly coupled anyway: the sync engine spans PartyKit (infra) and the player and volume UI (UX).
+With three people, any strict platform split means every surface has exactly one person who can debug it ([software silos](https://spin.atomicobject.com/software-silos/)). Your surfaces are already tightly coupled anyway: the sync engine spans the worker (infra) and the player and volume UI (UX).
 
-One concrete rule: **the Capacitor spike and the native shell should be owned by someone other than the infra owner.** If the person who owns Durable Objects, LiveKit, and key rotation also owns the native shell, you've created a single point of failure across your entire stack. Let the infra owner stay the depth specialist on PartyKit and LiveKit, and let the native shell start life with a second reader.
+One concrete rule: **the Capacitor spike and the native shell should be owned by someone other than the infra owner.** If the person who owns Durable Objects, LiveKit, and key rotation also owns the native shell, you've created a single point of failure across your entire stack. Let the infra owner stay the depth specialist on the worker and LiveKit, and let the native shell start life with a second reader.
 
 ---
 
@@ -213,18 +213,18 @@ Ordered by value per day of work. Items 1-5 are worth doing whether or not you e
 
 7. **Extract the volume model** out of `useVolumeMix.ts` into pure `resolveGains(...)`; test talk/stage switching, clamping, legacy-key migration. *2 days.*
 8. **Split `useLiveKit.ts`** into connection lifecycle, capture graph, effects, mic check, devices. Conform `voiceEffects.ts` to LiveKit's `TrackProcessor` interface while you're in there. *4-5 days, and it makes your scariest file reviewable.*
-9. **Move `/api/livekit-token` and `/api/youtube-search` onto the PartyKit Worker**; add origin allowlist and rate limiting; delete tRPC. Verify `livekit-server-sdk` signing on Workers first. *3-4 days, one backend instead of two.*
+9. **Move `/api/livekit-token` and `/api/youtube-search` onto the Cloudflare Worker**; add origin allowlist and rate limiting; delete tRPC. Verify `livekit-server-sdk` signing on Workers first. *3-4 days, one backend instead of two.*
 10. **Ship a real service worker**: app shell cache, offline screen, reconnect banner. *2-3 days. Needed for Guideline 4.2 regardless, and it's the PWA you claimed to have.*
 11. **Playwright two-client E2E** with fake media devices; assert connection state, track counts, `getStats()`, and mid-song join convergence. *3 days.*
-12. **Room-scoped feature flags in `RoomState`,** defaulted from PartyKit env. *1 day, unblocks trunk-based shipping of anything larger.*
-13. **`concurrency` group on the PartyKit deploy workflow** plus a PR-template additive-protocol checkbox. *1 hour.*
+12. **Room-scoped feature flags in `RoomState`,** defaulted from worker env. *1 day, unblocks trunk-based shipping of anything larger.*
+13. **`concurrency` group on the worker deploy workflow** plus a PR-template additive-protocol checkbox. *1 hour.*
 
 ### Days 61-90: native, conditionally
 
 14. **pnpm workspace + Turborepo,** promoting `shared/protocol` and `shared/core` to packages. Only now, only if the boundaries have held. *1-2 days.*
 15. **Capacitor Android shell to the Play internal track,** with foreground service (`FOREGROUND_SERVICE_TYPE_PHONE_CALL`), push notifications for "your turn is next," haptics on turn and reaction events, deep links to `/room/[code]`, and an offline screen. *2-3 weeks including managed CI setup.*
 16. **iOS shell to TestFlight, gated on Spike A and B outcomes.** If Spike A failed, the proxy-HTML referrer workaround is a prerequisite. If Spike B failed badly, ship iOS anyway with foreground-only singing plus the §3 item-1 stall detection carrying the UX, and say so in the release notes.
-17. **Deploy-ordering workflow** (PartyKit → health check → Vercel deploy hook), or skip if item 9 made the Next.js app fully static.
+17. **Deploy-ordering workflow** (worker → health check → Vercel deploy hook), or skip if item 9 made the Next.js app fully static.
 18. **Write down the RN trigger condition** and stop thinking about it: "if iOS background singing is a top-3 complaint after 3 months of native distribution, spike LiveKit RN + `react-native-audio-api` for 2 weeks, accepting that the per-person mixer must be re-solved."
 
 **If you only do four things:** items 1, 3, 4, and 6. A stall-resilient room, two spikes that decide your roadmap, one protocol source of truth, and the first tests in a codebase whose most fragile code has none.

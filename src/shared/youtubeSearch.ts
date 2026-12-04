@@ -6,7 +6,7 @@ import { createSharedLogger } from "./log";
 
 const log = createSharedLogger("YouTubeSearch");
 
-// YouTube Data API v3 lookups, shared by the PartyKit endpoint and the legacy Next
+// YouTube Data API v3 lookups, shared by the worker endpoint and the legacy Next
 // route. search.list costs 100 of the 10k daily quota units, so every answer is
 // cached 24h in Redis and a missing key disables the feature rather than failing.
 

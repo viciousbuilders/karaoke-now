@@ -1,6 +1,6 @@
 // Both hosts of the token and search endpoints read the same variable names, but
-// Next reads them off `process.env` while a PartyKit worker reads `room.env`
-// (unenv gives the worker an empty `process.env`, so it is never the source there).
+// Next reads them off `process.env` while the worker reads `this.env`
+// (the worker has no `process.env`, so it is never the source there).
 export type EnvReader = (name: string) => string | undefined;
 
 export function processEnvReader(): EnvReader {

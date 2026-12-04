@@ -87,7 +87,7 @@ LatencySample   { rttMs, jitterBufferDelayS, jitterBufferEmittedCount }
 | 12 | `getMicLevel() / getPeerLevel() / getSingerLevel(identity)` | Level metering, pulled at the existing 75ms tick. Scalars, not streams, because no native SDK will hand back a `MediaStream` for an analyser. | `participant.audioLevel`, analyser over the mix | SDK audio-level callback or an engine tap |
 | 13 | `getSingerStats(): Promise<LatencySample \| null>` | Auto sync offset. Narrowing this to three fields is the difference between swapping one adapter and rewriting `useAutoSyncOffset`. | `RTCStatsReport` walk | SDK receiver stats |
 | 14 | `onEvent(cb)` for `{ connectionState, activeSpeakers, trackSubscribed, trackUnsubscribed, error }` | The event surface the room UI actually consumes. Remote track events carry an identity and a handle the driver's own mixer understands, never a `MediaStream`. | `RoomEvent` handlers | SDK delegates |
-| 15 | `localIdentity: string \| null` | Consumed for `lkIdentity` and for the gain map keys. Must be the same identity string PartyKit carries, or `trackIdentities`' name-fallback silently becomes the only path. | `localParticipant.identity` | Same |
+| 15 | `localIdentity: string \| null` | Consumed for `lkIdentity` and for the gain map keys. Must be the same identity string the worker carries, or `trackIdentities`' name-fallback silently becomes the only path. | `localParticipant.identity` | Same |
 
 Deliberately **not** in the port: anything returning `MediaStream`, `MediaStreamTrack`, `AudioNode`, `RTCStatsReport` or a `Room`; the hidden `<audio>` element handling; the autoplay unlock; `syncElements`. Those are web mechanisms with no counterpart, and a port that mentions them is a port designed backwards.
 

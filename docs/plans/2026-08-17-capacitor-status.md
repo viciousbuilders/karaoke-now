@@ -42,7 +42,7 @@ They are dev dependencies on purpose. Nothing under `src/` imports Capacitor yet
 
 The config file carries no comments by house rule, so the reasoning lives here.
 
-With `server.url` set, the native WebView loads the deployed Vercel app instead of a bundled web build. That is the shortest path to a shell that actually runs, and it sidesteps the whole `output: 'export'` migration described in section 2 of the playbook (three server surfaces, `/api/livekit-token`, `/api/youtube-search` and `/api/trpc`, would have to move onto the PartyKit Worker first).
+With `server.url` set, the native WebView loads the deployed Vercel app instead of a bundled web build. That is the shortest path to a shell that actually runs, and it sidesteps the whole `output: 'export'` migration described in section 2 of the playbook (three server surfaces, `/api/livekit-token`, `/api/youtube-search` and `/api/trpc`, would have to move onto the Cloudflare Worker first).
 
 Three things follow from that choice and should be revisited before any store submission:
 

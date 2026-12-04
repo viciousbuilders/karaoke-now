@@ -19,8 +19,8 @@ describe("partyOrigin", () => {
   });
 
   it("uses https for every deployed host", () => {
-    withHost("karaoke-room.elvistranhere.partykit.dev");
-    expect(partyOrigin()).toBe("https://karaoke-room.elvistranhere.partykit.dev");
+    withHost("karaoke-room.ban-bai.workers.dev");
+    expect(partyOrigin()).toBe("https://karaoke-room.ban-bai.workers.dev");
     // The loopback names are anchored, so a hostname that merely starts with one is TLS.
     withHost("localhost.example.com");
     expect(partyOrigin()).toBe("https://localhost.example.com");

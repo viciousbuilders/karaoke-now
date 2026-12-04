@@ -1,6 +1,6 @@
 // The logging core both runtimes share, and the only file in the repo allowed to touch
 // `console` (biome enforces it). It holds no state that outlives a call: `src/shared/` is
-// bundled into the PartyKit worker and the Next server, where a module-global is shared
+// bundled into the worker and the Next server, where a module-global is shared
 // by every user and every room, so nothing here retains a message.
 //
 // `src/lib/logger.ts` wraps it for the browser (the `karaoke-debug` gate and the analytics
@@ -24,7 +24,7 @@ export interface LoggerBehaviour {
 let debugLogging = initialDebugLogging();
 
 // A Durable Object has no `process.env`, so the deployed worker arms the gate through
-// `configurePartyLog(room.env)`. This only opens it where a real env exists: `PARTY_DEBUG`
+// `configurePartyLog(this.env)`. This only opens it where a real env exists: `PARTY_DEBUG`
 // on a Node process, which is what makes `npm run dev` and a local script verbose.
 function initialDebugLogging(): boolean {
   if (typeof process === "undefined" || !process.env) return false;

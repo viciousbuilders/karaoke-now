@@ -29,25 +29,25 @@ The common practice for every change, shaped by how this repo is actually operat
 ## Commands
 
 ```bash
-npm run dev:all          # Next.js (3000) + PartyKit (1999) - use this for local dev
+npm run dev:all          # Next.js (3000) + the worker via wrangler dev (1999) - use this for local dev
 npm run dev              # Next.js only
-npm run dev:party        # PartyKit only
+npm run dev:party        # The worker only (wrangler dev)
 npm run lint             # biome lint . (linter only, formatter disabled)
-npm run typecheck        # tsc --noEmit
+npm run typecheck        # tsc --noEmit for the app, then for the worker (party/tsconfig.json)
 npm run test             # vitest run (pure-function tests under src/ and party/)
 npm run e2e              # playwright test (two-client browser suite under e2e/)
 npm run build            # Production build
-npm run deploy:party     # Deploy PartyKit server to Cloudflare
+npm run deploy:party     # Deploy the worker to Cloudflare (wrangler deploy)
 ```
 
 Vitest covers the pure models only (`src/lib/syncMath.ts`, `src/lib/volumeModel.ts`, `src/lib/audioProfile.ts`, `src/lib/audioRoutes.ts`, `src/lib/micErrors.ts`, `src/shared/protocol.ts`, the logging gate and analytics privacy helpers in `src/lib/logger.ts` and `src/lib/analytics.ts`, plus the security-relevant pure functions in `party/http.ts` and `src/lib/apiBase.ts`); there is no component test layer. On this machine the default e2e ports may be taken by stray servers: `E2E_NEXT_PORT=3200 E2E_PARTY_PORT=1997 npm run e2e` is the reliable invocation.
 
 ## Playwright E2E
 
-`e2e/` drives real browser contexts, one per participant, against the local Next.js and PartyKit servers that `playwright.config.ts` starts for the run. Chromium launches with `--use-fake-ui-for-media-stream --use-fake-device-for-media-stream --autoplay-policy=no-user-gesture-required`, so `getUserMedia` resolves without a prompt and LiveKit gets a real track.
+`e2e/` drives real browser contexts, one per participant, against the local Next.js server and worker (`wrangler dev`) that `playwright.config.ts` starts for the run. Chromium launches with `--use-fake-ui-for-media-stream --use-fake-device-for-media-stream --autoplay-policy=no-user-gesture-required`, so `getUserMedia` resolves without a prompt and LiveKit gets a real track.
 
 - **One-time setup: `npx playwright install chromium`.** The project pins `channel: "chromium"`, so a fresh clone or CI runner fails at launch until the browser is downloaded. `npm ci` does not do it.
-- **`NEXT_PUBLIC_PARTY_HOST` is pinned to `localhost:1999` in the webServer env**, so a `.env` pointing at the deployed PartyKit cannot silently take the room off the server under test. `reuseExistingServer` is on outside CI, so a stray server on either port would be used as-is: prefer the port overrides above.
+- **`NEXT_PUBLIC_PARTY_HOST` is pinned to `localhost:1999` in the webServer env**, so a `.env` pointing at the deployed worker cannot silently take the room off the server under test. `reuseExistingServer` is on outside CI, so a stray server on either port would be used as-is: prefer the port overrides above.
 - **YouTube never loads.** `e2e/fixtures/youtubeStub.ts` answers `https://www.youtube.com/iframe_api` with a wall-clock implementation of the `YT.Player` surface that `useYouTubePlayer` and `useVideoSync` drive, and exposes it as `window.__ytStub` so a test can read the exact playback position. The suite asserts the sync protocol and its UI, never pixels of a real embed.
 - **No arbitrary sleeps.** Every wait is `expect` polling on a real condition.
 - **`getByRole` name matching is substring by default.** "Mute microphone" matches "Unmute microphone". Any locator whose accessible name is a substring of a sibling state must pass `exact: true`; this has produced a green-looking test that clicked the opposite button.
@@ -62,7 +62,7 @@ Comments in code only for non-obvious invariants the code cannot express, capped
 
 **Karaoke Now** (prod: `https://www.karaokenow.co`, the single canonical origin; `karaokenow.co`, `karaokenow.vietbrosinaus.com` and `karaoke-room.vercel.app` all 308-redirect to it, paths and queries preserved) is a real-time karaoke room app. Three systems work together:
 
-1. **PartyKit** (`party/`) - Cloudflare Durable Objects for room state (participants, queue, chat, playback). The server in `party/index.ts` is a state machine with heartbeat-based cleanup (15s ping, 40s evict, 60s singer timeout).
+1. **Cloudflare Worker** (`party/`) - Durable Objects via PartyServer for room state (participants, queue, chat, playback). The server in `party/index.ts` is a state machine with heartbeat-based cleanup (15s ping, 40s evict, 60s singer timeout).
 
 2. **LiveKit** - SFU for WebRTC audio transport. Voice only: the singer publishes their mic through the voice effect chain as one track. Music never crosses LiveKit.
 
@@ -70,12 +70,12 @@ Comments in code only for non-obvious invariants the code cannot express, capped
 
 ### Backend Endpoints on the Worker
 
-Token minting and YouTube search run as two PartyKit parties, `party/token.ts` (`/parties/token/<ROOMCODE>`) and `party/search.ts` (`/parties/search/global`), so a client with no browser origin (React Native, a bundled Capacitor shell) can reach them. Both call the same code as the Next routes: `src/shared/livekitToken.ts` and `src/shared/youtubeSearch.ts`, with the runtime's env passed in as an `EnvReader` (`src/shared/env.ts`) because a worker's `process.env` is empty.
+Token minting and YouTube search run as two worker parties, `party/token.ts` (`/parties/token/<ROOMCODE>`) and `party/search.ts` (`/parties/search/global`), so a client with no browser origin (React Native, a bundled Capacitor shell) can reach them. Both call the same code as the Next routes: `src/shared/livekitToken.ts` and `src/shared/youtubeSearch.ts`, with the runtime's env passed in as an `EnvReader` (`src/shared/env.ts`) because the worker has no `process.env`.
 
 - **The token party is sharded by room code, search is not.** A party room is one Durable Object in one colo, so pinning the join path to `global` would serialize every token mint worldwide through one instance. Sharding also makes the room the rate-limit and presence scope, and the endpoint 400s when the `room` query param disagrees with the party id. Search stays on `global` deliberately: it is hand-typed, so its rate is orders of magnitude lower, and one instance is what makes a per-IP brake mean anything.
 - **The Next routes stay, and they are a live fallback, not dead weight.** `src/app/api/livekit-token/route.ts` and `src/app/api/youtube-search/route.ts` are marked legacy and are thin wrappers over the same shared functions. `fetchLiveKitToken`/`fetchYouTubeSearch` retry against the same-origin `/api` path when the worker answers 403 or cannot be reached, which is what keeps voice alive on a Vercel preview whose per-deployment origin no static allowlist can enumerate.
 - **`src/lib/apiBase.ts` is the client's only URL builder** for our backend: `partyHost()`, `partyOrigin()`, `livekitTokenUrl()`, `youtubeSearchUrl()` and the two fetchers.
-- **`party/http.ts` holds the two transport controls, and neither one is a general gate.** The `PARTY_ALLOWED_ORIGINS` allowlist decides whether a *browser* may read the response, and nothing else: a request with no `Origin` is not gated by it at all. It fails closed on a deployed host with the var unset, reflects only for local dev hostnames, normalizes case and trailing slashes, and accepts one `https://*.vercel.app`-shaped wildcard. The fixed-window rate limit (429 with `reason: "rate-limited"`, 120/min per IP per room for tokens, 20/min for search) is keyed on `CF-Connecting-IP` alone; `partykit dev` does not limit at all.
+- **`party/http.ts` holds the two transport controls, and neither one is a general gate.** The `PARTY_ALLOWED_ORIGINS` allowlist decides whether a *browser* may read the response, and nothing else: a request with no `Origin` is not gated by it at all. It fails closed on a deployed host with the var unset, reflects only for local dev hostnames, normalizes case and trailing slashes, and accepts one `https://*.vercel.app`-shaped wildcard. The fixed-window rate limit (429 with `reason: "rate-limited"`, 120/min per IP per room for tokens, 20/min for search) is keyed on `CF-Connecting-IP` alone; a local dev hostname does not limit at all, though `wrangler dev` sets that header too.
 - **Anything that has to hold against a determined caller carries its own budget in Redis.** The YouTube daily `search.list` miss counter and the LiveKit key rotation state both live in `src/shared/`, because an in-memory per-instance counter can see neither the other instances nor the other IPs.
 - **`keyHint=next` is a report, not an assertion.** Three distinct rooms reporting mark a key exhausted for every room on it, so `party/token.ts` only forwards the hint when the main party for that exact room id reports live participants. The client never sends it in response to a `rate-limited` 429 either: `src/hooks/livekit/connection.ts` backs off on `Retry-After` instead.
 
@@ -103,7 +103,7 @@ Hard-won invariants in this path:
 Every client runs its own YouTube IFrame player. The singer is the clock authority:
 
 ```
-singer player -> video-sync {playing, videoTime} -> PartyKit (stamps wallTime)
+singer player -> video-sync {playing, videoTime} -> Worker (stamps wallTime)
                                                         |
                                    video-state {video, serverTime} -> every client
                                                         |
@@ -129,7 +129,7 @@ Adding a message: (1) variant in `src/shared/protocol.ts`, (2) handler in `party
 
 ## Key Hooks
 
-- **`useRoomState`** - PartyKit WebSocket, room state, chat, reactions. Returns `send()` for raw messages.
+- **`useRoomState`** - Room WebSocket (partysocket), room state, chat, reactions. Returns `send()` for raw messages.
 - **`useLiveKit`** - LiveKit connection, mic toggle, singing voice pipeline, voice effects, mic check. A ~115-line facade over four modules in `src/hooks/livekit/`: `context.ts` (shared refs/state/params), `connection.ts` (room connection, device/NC switches, `resumeRoomAudio`), `capture.ts` (the singer path), `micCheck.ts` (isolated loopback). `micWatch.ts` is the mic-death watchdog, rebinding through LiveKit's own track events.
 - **`useYouTubePlayer`** - Injects the IFrame API once (module-level singleton promise) and owns the `YT.Player` instance behind a ref-stable async handle.
 - **`useVideoSync`** - Drift correction loop plus the singer's 2s broadcast. The policy is `computeSyncAction`/`computeTarget` in `src/lib/syncMath.ts`; the hook owns only the interval, refs and seek cooldown.
@@ -160,7 +160,7 @@ Nothing in `src/` or `party/` may name `console`: biome's `suspicious/noConsole`
 - **`src/shared/log.ts`** is the core both runtimes wrap; it holds no state that outlives a call because it is bundled into the Durable Object and the Next server.
 - **`src/lib/logger.ts`** - `createLogger("LiveKit")` returns `debug/info/warn/error` with the bracket prefix (`[LiveKit] ...`). In production `debug`/`info` are dropped unless the debug gate is on (`karaoke-debug` in localStorage or `?debug` on any URL, persisted; `?debug=0` clears). `warn`/`error` always emit. Suppressed lines are gone, not retained.
 - **Namespaces are per module family**: `LiveKit`, `RoomState`, `PartySocket`, `AudioDevices`, `apiBase`, `KeyRotation`, `LiveKitToken`, `YouTubeSearch`, `tRPC`.
-- **`party/log.ts`** is the worker's twin, gated on `PARTY_DEBUG`, armed via `configurePartyLog(this.room.env)` in `onStart()` (or at the top of `onRequest` for parties without one).
+- **`party/log.ts`** is the worker's twin, gated on `PARTY_DEBUG`, armed via `configurePartyLog(this.env)` in `onStart()` (or at the top of `onRequest` for parties without one).
 - **`logger.error` is also the error-analytics path**: it feeds `app_error` through the sink `src/lib/analytics.ts` registers.
 
 ## Analytics
@@ -178,7 +178,7 @@ PostHog (US cloud), client only, a full no-op unless `NEXT_PUBLIC_POSTHOG_KEY` i
 - **Refs over state** for values accessed in callbacks/timeouts (`isMicEnabledRef`, `talkingNCRef`, `singingNCRef`, `voiceEffectRef`).
 - **Listening is local, per user** (see Product Principles): the wire carries no message that mutes, unmutes or sets the gain of anyone else, and `RoomState` carries no per-user audio field. `isDeafened` crosses the wire as a read-only roster glyph and no receiving client acts on it.
 - **`videoState` is server-owned**: in `RoomState` so late joiners catch up, cleared at every site that clears `currentSingerId`. Only `currentSingerId` may send `video-load`/`video-sync`.
-- **Room identity is persisted, the session is not**: `roomName`, `isPublic`, `passwordHash`, `adminClientId`, `adminVacatedAt` and `bannedClientIds` are write-through to `this.room.storage` and rehydrated in `onStart()`. Chat, queue, participants and `videoState` stay in memory by design. A kick is permanent for that room code until the 200-entry LRU evicts it.
+- **Room identity is persisted, the session is not**: `roomName`, `isPublic`, `passwordHash`, `adminClientId`, `adminVacatedAt` and `bannedClientIds` are write-through to `this.ctx.storage` and rehydrated in `onStart()`. Chat, queue, participants and `videoState` stay in memory by design. A kick is permanent for that room code until the 200-entry LRU evicts it.
 - **Admin succession never deadlocks**: a vacant seat belongs to the departed admin for `ADMIN_GRACE_MS`, but only the timer hands it on; `armAdminGrace()` is called from `claimAdminOnJoin` as well as `startAdminGrace`.
 - **Clock-authority stall detection**: the singer's `video-sync` stream is the room's playback heartbeat; 10s of silence while playing pauses the room with a system chat line. `stalled: true` re-arms without re-stamping a frozen position. The singer's page broadcasts a pause on `visibilitychange`.
 - **Feature flags are room-scoped** (`RoomState.flags`, seeded from `FEATURE_FLAGS`), because one participant on a different sync path is a correctness bug, not an experiment.
@@ -209,28 +209,29 @@ A third token layer on top of the primitives and the shadcn semantic layer. `src
 
 ## PWA and Service Worker
 
-`public/sw.js` is an app-shell cache, registered in production builds only. It **must never cache API routes, PartyKit, LiveKit or YouTube**: it bails on cross-origin, `/api/`, `/parties/` and a host denylist. Navigations are network-first with `/offline` fallback; hashed `_next/static` assets cache-first. Cache busting keys the cache on `NEXT_PUBLIC_SW_VERSION` (commit SHA) with `skipWaiting` + `clientsClaim`.
+`public/sw.js` is an app-shell cache, registered in production builds only. It **must never cache API routes, the worker, LiveKit or YouTube**: it bails on cross-origin, `/api/`, `/parties/` and a host denylist. Navigations are network-first with `/offline` fallback; hashed `_next/static` assets cache-first. Cache busting keys the cache on `NEXT_PUBLIC_SW_VERSION` (commit SHA) with `skipWaiting` + `clientsClaim`.
 
 Working consequence: a long-lived tab or installed PWA serves the previous shell until refresh; treat "still broken" reports accordingly.
 
 ## Environment
 
-PartyKit-side: `REGISTRY_TOKEN` (required in production), `PARTY_ALLOWED_ORIGINS` (required in production; `https://www.karaokenow.co` is the only origin that executes the app since every other domain 308-redirects to it, but the legacy origins stay listed as harmless belt-and-braces), `FEATURE_FLAGS` (optional), `PARTY_DEBUG` (optional), plus the LiveKit, Upstash and YouTube vars because the token and search endpoints run on the worker.
+Worker-side: `REGISTRY_TOKEN` (required in production), `PARTY_ALLOWED_ORIGINS` (required in production; `https://www.karaokenow.co` is the only origin that executes the app since every other domain 308-redirects to it, but the legacy origins stay listed as harmless belt-and-braces), `FEATURE_FLAGS` (optional), `PARTY_DEBUG` (optional), plus the LiveKit, Upstash and YouTube vars because the token and search endpoints run on the worker.
 
-Required: `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `LIVEKIT_URL`, `NEXT_PUBLIC_LIVEKIT_URL`. Optional: `NEXT_PUBLIC_PARTY_HOST` (defaults `localhost:1999`), `UPSTASH_REDIS_REST_URL`/`_TOKEN`, `LIVEKIT_API_KEY_N` (auto-discovered to `_20`), `YOUTUBE_API_KEY`, `NEXT_PUBLIC_POSTHOG_KEY`/`NEXT_PUBLIC_POSTHOG_HOST`. See `docs/IDEOLOGY.md` for key rotation and `docs/design/ANALYTICS.md` for the taxonomy.
+Required: `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `LIVEKIT_URL`, `NEXT_PUBLIC_LIVEKIT_URL`. Optional: `NEXT_PUBLIC_PARTY_HOST` (defaults `localhost:1999`; `karaoke-room.ban-bai.workers.dev` in production), `UPSTASH_REDIS_REST_URL`/`_TOKEN`, `LIVEKIT_API_KEY_N` (auto-discovered to `_20`), `YOUTUBE_API_KEY`, `NEXT_PUBLIC_POSTHOG_KEY`/`NEXT_PUBLIC_POSTHOG_HOST`. See `docs/IDEOLOGY.md` for key rotation and `docs/design/ANALYTICS.md` for the taxonomy.
 
 Path alias: `~/*` maps to `./src/*`. TypeScript strict mode with `noUncheckedIndexedAccess`.
 
 ## Deployment
 
 - **Next.js**: Vercel auto-deploys from GitHub on push to main, aliased to `www.karaokenow.co`. If a push produces zero commit statuses, the GitHub webhook was missed (check githubstatus.com): re-trigger with an empty commit once webhooks recover, or `npx vercel --prod --yes` (the CLI is authenticated on this machine) deploys directly.
-- **PartyKit**: `npm run deploy:party` after `party/` or `src/shared/` changes.
-- **PartyKit secrets** via `partykit env add` (interactive; when piping, `printf %s "$VAL"` without a trailing newline, which otherwise becomes part of the stored value and breaks URL parsing): `REGISTRY_TOKEN`, `PARTY_ALLOWED_ORIGINS`, `LIVEKIT_API_KEY`/`_SECRET`/`_URL` (plus `_N` variants), `UPSTASH_REDIS_REST_URL`/`_TOKEN`, `YOUTUBE_API_KEY`. Set them **before** the deploy. `partykit dev` reads them from `.env`.
-- **The LiveKit key variant set on PartyKit must be byte-identical to Vercel's, gaps included**: `room:<code>:key` stores an index into the scan, so a variant present on one host and missing on the other splits a room across two LiveKit projects. `room:<code>:keyfp` detects the mismatch loudly; it does not fix it.
-- **PartyKit ships first, and the merge cannot choose otherwise.** `.github/workflows/deploy-partykit.yml` fires on `party/**`, `partykit.json` or `src/shared/**`, deploys, health-checks `/parties/main/health-probe` then `/parties/token/HEALTH?room=HEALTH&name=healthcheck`, and only then POSTs the Vercel deploy hook, racing Vercel's own git build. Additive protocol changes want that order anyway. A change that needs Vercel-first needs a mechanism: split it across two merges, client-side first.
+- **Worker**: `npm run deploy:party` (`wrangler deploy` of worker `karaoke-room`, served at `karaoke-room.ban-bai.workers.dev`) after `party/` or `src/shared/` changes.
+- **Worker secrets** via `npx wrangler secret put NAME` (interactive; a piped value has its trailing whitespace trimmed by wrangler): `REGISTRY_TOKEN`, `PARTY_ALLOWED_ORIGINS`, `LIVEKIT_API_KEY`/`_SECRET`/`_URL` (plus `_N` variants), `UPSTASH_REDIS_REST_URL`/`_TOKEN`, `YOUTUBE_API_KEY`. Set them **before** the deploy. `wrangler dev` reads them from `.dev.vars`, or from `.env` when there is no `.dev.vars`.
+- **The LiveKit key variant set on the worker must be byte-identical to Vercel's, gaps included**: `room:<code>:key` stores an index into the scan, so a variant present on one host and missing on the other splits a room across two LiveKit projects. `room:<code>:keyfp` detects the mismatch loudly; it does not fix it.
+- **The worker ships first, and the merge cannot choose otherwise.** `.github/workflows/deploy-worker.yml` fires on `party/**`, `wrangler.jsonc` or `src/shared/**`, deploys with `wrangler deploy`, health-checks `/parties/main/health-probe` then `/parties/token/HEALTH?room=HEALTH&name=healthcheck`, and only then POSTs the Vercel deploy hook, racing Vercel's own git build. Additive protocol changes want that order anyway. A change that needs Vercel-first needs a mechanism: split it across two merges, client-side first.
 - **A protocol removal has to be safe in either order.** A stale client sending the removed variant gets the `Unknown message type` reply and the socket stays up; a removed `RoomState` field arrives as `undefined` on old bundles and must degrade sanely (the client never runtime-validates server messages).
-- `concurrency: partykit-deploy` with `cancel-in-progress: false` keeps two merges from deploying out of order.
-- **`VERCEL_DEPLOY_HOOK_URL` secret** (optional, GitHub Actions): chains a Vercel redeploy after the PartyKit health check; when absent the workflow logs and skips.
+- `concurrency: worker-deploy` with `cancel-in-progress: false` keeps two merges from deploying out of order.
+- **`VERCEL_DEPLOY_HOOK_URL` secret** (optional, GitHub Actions): chains a Vercel redeploy after the worker health check; when absent the workflow logs and skips.
+- **`CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` secrets** (required, GitHub Actions): what `wrangler deploy` authenticates with in the workflow.
 - Watch a deploy with `gh api repos/viciousbuilders/karaoke-now/commits/<sha>/status --jq .state`.
 - **Annotate meaningful deploys in PostHog** so graph spikes correlate to releases: `curl -s -X POST https://us.posthog.com/api/projects/563535/annotations/ -H "Authorization: Bearer $POSTHOG_PERSONAL_API_KEY" -H "Content-Type: application/json" -d '{"content":"<one line>","scope":"project"}'` (the key lives in `.env`, gitignored). Dashboards: Product Pulse and Audio Health, both API-managed; add insights through the API so they stay reproducible.
 
@@ -249,7 +250,7 @@ Reviewers must substantiate findings from the diff and code; the fix pass answer
 
 Production audit:
 1. Dangling LiveKit rooms: `RoomServiceClient.listRooms()` with the `.env` credentials
-2. PartyKit health: `curl https://karaoke-room.elvistranhere.partykit.dev/parties/main/health-probe`
+2. Worker health: `curl https://karaoke-room.ban-bai.workers.dev/parties/main/health-probe`
 3. AudioContexts closed on disconnect, intervals cleared on unmount, `videoState` cleared on room empty
 4. PostHog `app_error` dashboard for new error namespaces after a deploy
 

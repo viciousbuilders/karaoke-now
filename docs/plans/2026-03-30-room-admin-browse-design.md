@@ -4,7 +4,7 @@ Issue: #6 | Date: 2026-03-30
 
 ## Data Model
 
-### PartyKit room state additions (`party/index.ts`)
+### Room state additions (`party/index.ts`)
 
 ```ts
 adminPeerId: string | null = null;      // first joiner becomes admin

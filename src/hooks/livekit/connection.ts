@@ -456,7 +456,7 @@ export function useRoomConnection(
       setIsMicEnabled(false);
       setIsSinging(false);
     };
-    // playerName uses a ref - name changes only go through PartyKit, not LiveKit.
+    // playerName uses a ref - name changes only go through the worker, not LiveKit.
     // micMode is NOT included - handled by a separate effect that republishes the mic track.
     // captureDeviceId/selectedOutputDeviceId are NOT included - handled by separate effects.
     // eslint-disable-next-line react-hooks/exhaustive-deps

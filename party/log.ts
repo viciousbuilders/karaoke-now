@@ -4,7 +4,7 @@
 // debug and info are gated on the PARTY_DEBUG env var while warn and error always emit.
 //
 // The gate is a module variable rather than a read of `process.env`, which a Durable
-// Object does not have: `configurePartyLog(this.room.env)` in `onStart` is what arms it,
+// Object does not have: `configurePartyLog(this.env)` in `onStart` is what arms it,
 // and it arms the same gate the `src/shared/` modules log through.
 import {
   createSharedLogger,

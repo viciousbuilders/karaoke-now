@@ -8,14 +8,14 @@ Remove the Chromium-only `getDisplayMedia` tab-audio share entirely. The singer 
 
 - Voice pipeline (mic capture, voice effect chain, LiveKit publish) behaves identically to today.
 - Existing volume sliders keep their positions and meanings; music sliders now drive the local player volume.
-- No user can interact with the YouTube surface directly. All control flows through app UI, then PartyKit, then players.
+- No user can interact with the YouTube surface directly. All control flows through app UI, then the worker, then players.
 - Audience playback is delayed by an automatically estimated voice-arrival offset (WebRTC jitter buffer plus half RTT); a manual override lives in the settings drawer.
 - Recording and auto-mix ducking are removed in this version.
-- Ships as a PR; PartyKit protocol changes are additive so prod clients keep working during the deploy gap.
+- Ships as a PR; room protocol changes are additive so prod clients keep working during the deploy gap.
 
 ## Architecture
 
-### Protocol (PartyKit)
+### Protocol (worker)
 
 `VideoState` (mirrored by hand into `party/types.ts` and `src/types/room.ts`, per the repo's type-sync rule):
 
@@ -80,7 +80,7 @@ JoinQueueModal gains an optional YouTube URL field next to the song name. If pro
 
 ## Deploy order
 
-PartyKit deploys separately from Vercel. All protocol changes are additive, so: deploy the party server first, then test the Vercel preview against it. Old prod clients ignore the new `video` field and never send the new messages.
+The worker deploys separately from Vercel. All protocol changes are additive, so: deploy the party server first, then test the Vercel preview against it. Old prod clients ignore the new `video` field and never send the new messages.
 
 ## Known risks
 

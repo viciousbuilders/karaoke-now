@@ -11,7 +11,7 @@
 
 ## Protocol
 
-- [ ] This PR changes no PartyKit protocol or `RoomState` shape
-- [ ] Or: the protocol change is **additive** (new optional fields / new message types only), so clients running the old bundle keep working during the PartyKit-before-Vercel deploy gap
+- [ ] This PR changes no room protocol or `RoomState` shape
+- [ ] Or: the protocol change is **additive** (new optional fields / new message types only), so clients running the old bundle keep working during the worker-before-Vercel deploy gap
 - [ ] `party/types.ts` and `src/types/room.ts` are in sync
 - [ ] Needs `npm run deploy:party` after merge (`party/` changed)

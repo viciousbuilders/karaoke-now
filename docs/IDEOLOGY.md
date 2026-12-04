@@ -161,7 +161,7 @@ Works perfectly. New room on fresh key.
 Room cleanup (prevents stale mappings)
 
 Room ABC123 empties (everyone leaves).
-PartyKit fires empty-room reset.
+The worker fires empty-room reset.
 
 -> We DON'T clear the Redis mapping immediately
 -> The TTL (1 hour) handles it automatically
@@ -726,7 +726,7 @@ LEAVING / ROOM LIFECYCLE
 
 Case 11: Everyone leaves room
 Last user leaves room ABC123
--> PartyKit: room empty -> reset all state
+-> Worker: room empty -> reset all state
 -> LiveKit: room empty for 30s -> auto-close
 -> Redis: room:ABC123:key = 3 stays cached (TTL 1 hour)
 -> Redis: DECR key:3:rooms
@@ -734,7 +734,7 @@ Last user leaves room ABC123
 
 Case 12: User leaves, others stay
 User A leaves room ABC123, B and C still there
--> PartyKit removes A from participants
+-> Worker removes A from participants
 -> LiveKit: A's tracks unpublished, others unaffected
 -> Redis: no change (room still active on key #3)
 -> B and C continue normally
@@ -821,15 +821,15 @@ reliably techinicalluy
 
 ⏺ Is the app still stateless?
 
-Yes. Redis is an external shared data store, same as PartyKit and
+Yes. Redis is an external shared data store, same as the worker and
 LiveKit. We already depend on two stateful external services.
 Adding a third doesn't make our compute stateful. Every Vercel
 function instance is still disposable - reads from Redis,
 processes, responds. No in-memory state matters.
 
-Before Redis: Vercel (stateless) + PartyKit (stateful) + LiveKit
+Before Redis: Vercel (stateless) + Worker (stateful) + LiveKit
 (stateful)
-After Redis: Vercel (stateless) + PartyKit (stateful) + LiveKit
+After Redis: Vercel (stateless) + Worker (stateful) + LiveKit
 (stateful) + Redis (stateful)
 
 Our code stays stateless. The state lives in managed services.
@@ -860,13 +860,13 @@ Key marked exhausted -> 5 min TTL -> auto-expires
 3. Room count drift (THE BIG ONE)
 
 INCR on room creation... but when do we DECR?
-PartyKit room closes -> doesn't notify Redis -> count never
+Worker room closes -> doesn't notify Redis -> count never
 decremented
 
 - Impact: Over time, all keys show inflated room counts.
   Least-loaded algorithm thinks all keys are equally loaded.
   Distribution degrades to round-robin.
-- Why it's hard: PartyKit and Redis are separate services. Room
+- Why it's hard: the worker and Redis are separate services. Room
   close events don't cross the boundary.
 - Mitigation options:
 
@@ -884,12 +884,12 @@ Complexity: Low
 Reliability: Good
 Regression risk: Zero
 ────────────────────────────────────────
-Approach: PartyKit notifies Redis - party/index.ts calls our API
+Approach: the worker notifies Redis - party/index.ts calls our API
 on
 room empty to DECR
 Complexity: Medium
 Reliability: Accurate
-Regression risk: Low - adds HTTP call from PartyKit
+Regression risk: Low - adds HTTP call from the worker
 ────────────────────────────────────────
 Approach: Periodic reconciliation - cron calls listRooms(), resets
 
