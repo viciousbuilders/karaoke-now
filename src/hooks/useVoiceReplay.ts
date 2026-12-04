@@ -2,14 +2,15 @@
 
 import { useCallback, useEffect, useRef } from "react";
 
-import { computeSyncAction } from "~/lib/syncMath";
 import {
   configAt,
+  followVoice,
   replayLevels,
-  voiceTargetFor,
+  VOICE_FOLLOW_RESET,
   type ConfigEvent,
   type RecordingConfig,
   type TimelineRun,
+  type VoiceFollow,
 } from "~/lib/recordingTimeline";
 import type { YouTubePlayerHandle } from "./useYouTubePlayer";
 
@@ -19,6 +20,7 @@ const GAIN_RAMP_SEC = 0.015;
 
 export interface ReplayTrack {
   id: string;
+  videoId: string;
   runs: TimelineRun[];
   durationSec: number;
   offsetMs: number;
@@ -40,7 +42,7 @@ interface UseVoiceReplayParams {
 export function useVoiceReplay({ player, playerReady, audioRef, gainRef, track }: UseVoiceReplayParams): { onPlayerState: (state: number) => void } {
   const trackRef = useRef(track);
   trackRef.current = track;
-  const persistTicksRef = useRef(0);
+  const followRef = useRef<{ id: string | null; follow: VoiceFollow }>({ id: null, follow: VOICE_FOLLOW_RESET });
   const appliedRef = useRef<{ id: string; music: number; voice: number } | null>(null);
   const armedIdRef = useRef<string | null>(null);
   const tickRef = useRef<(() => void) | null>(null);
@@ -75,35 +77,47 @@ export function useVoiceReplay({ player, playerReady, audioRef, gainRef, track }
         if (!audio.paused) audio.pause();
         return;
       }
-      const { seconds, readAt } = await player.getTime();
-      // YouTube's own speed control moves the video clock, so the voice follows that rate
-      const videoRate = await player.getPlaybackRate();
+      const [{ seconds, readAt }, videoRate, playingVideoId] = await Promise.all([
+        player.getTime(),
+        // YouTube's own speed control moves the video clock, so the voice follows that rate
+        player.getPlaybackRate(),
+        player.getPlayingVideoId(),
+      ]);
       if (!live || trackRef.current?.id !== current.id) return;
-      const videoTime = seconds + Math.max(0, Date.now() - readAt) / 1000;
-      const target = voiceTargetFor(current.runs, videoTime, current.offsetMs, audio.paused ? null : audio.currentTime, current.durationSec);
-      if (target === null) {
+      // The controls can start a suggested video, and this voice was sung to one song only
+      if (playingVideoId && playingVideoId !== current.videoId) {
         if (!audio.paused) audio.pause();
         return;
       }
-      applyLevels(current, target - current.offsetMs / 1000);
+      const videoTime = seconds + Math.max(0, Date.now() - readAt) / 1000;
+      const audioEnd = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : Number.POSITIVE_INFINITY;
+      const memory = followRef.current.id === current.id ? followRef.current.follow : VOICE_FOLLOW_RESET;
+      const { step, position, follow } = followVoice(
+        current.runs,
+        videoTime,
+        current.offsetMs,
+        Math.min(current.durationSec, audioEnd),
+        { paused: audio.paused, time: audio.currentTime },
+        memory,
+      );
+      followRef.current = { id: current.id, follow };
+      if (position !== null) applyLevels(current, position);
 
-      if (audio.paused) {
-        persistTicksRef.current = 0;
-        audio.playbackRate = videoRate;
-        audio.currentTime = target;
-        void audio.play().catch(() => {});
-        return;
-      }
-
-      const decision = computeSyncAction(target, audio.currentTime, true, persistTicksRef.current);
-      persistTicksRef.current = decision.persistTicks;
-      switch (decision.action.kind) {
+      switch (step.kind) {
+        case "pause":
+          if (!audio.paused) audio.pause();
+          return;
+        case "start":
+          audio.playbackRate = videoRate;
+          audio.currentTime = step.target;
+          void audio.play().catch(() => {});
+          return;
         case "seek":
           audio.playbackRate = videoRate;
-          audio.currentTime = decision.action.target;
+          audio.currentTime = step.target;
           return;
         case "nudge":
-          if (audio.playbackRate !== videoRate * decision.action.rate) audio.playbackRate = videoRate * decision.action.rate;
+          if (audio.playbackRate !== videoRate * step.rate) audio.playbackRate = videoRate * step.rate;
           return;
         case "reset-rate":
           if (audio.playbackRate !== videoRate) audio.playbackRate = videoRate;

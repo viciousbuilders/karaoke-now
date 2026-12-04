@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, Download, Headphones, Minus, Music, Plus, SlidersHorizontal, Timer, Trash2, VideoOff, X } from "lucide-react";
 
 import { Slider } from "~/components/ui/slider";
@@ -37,6 +37,17 @@ const OFFSET_NUDGE_MS = 10;
 interface RecordingItem {
   meta: RecordingMeta;
   url: string;
+}
+
+interface ReplaySettings {
+  syncOffsetMs: number;
+  balanceDb: number;
+}
+
+interface PendingSave {
+  id: string;
+  settings: ReplaySettings;
+  timer: ReturnType<typeof setTimeout>;
 }
 
 function offsetLabel(ms: number): string {
@@ -89,13 +100,14 @@ export function RecordingsClient() {
   const [offsetMs, setOffsetMs] = useState(0);
   const [balanceDb, setBalanceDb] = useState(0);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [storeProblem, setStoreProblem] = useState<string | null>(null);
+  const settingsRef = useRef<ReplaySettings>({ syncOffsetMs: 0, balanceDb: 0 });
+  const pendingSaveRef = useRef<PendingSave | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const stageRef = useRef<HTMLElement | null>(null);
   const graphRef = useRef<AudioContext | null>(null);
   const gainRef = useRef<GainNode | null>(null);
   const onPlayerStateRef = useRef<(state: number) => void>(() => {});
-  const itemsRef = useRef(items);
-  itemsRef.current = items;
 
   const { mountRef, player, ready, errorCode, embedBlocked, createPlayer } = useYouTubePlayer({
     controls: true,
@@ -163,6 +175,7 @@ export function RecordingsClient() {
   const track = useMemo<ReplayTrack | null>(() => (activeMeta
     ? {
         id: activeMeta.id,
+        videoId: activeMeta.videoId,
         runs,
         durationSec: activeMeta.durationMs / 1000,
         offsetMs,
@@ -175,18 +188,39 @@ export function RecordingsClient() {
   const { onPlayerState } = useVoiceReplay({ player, playerReady: ready, audioRef, gainRef, track });
   onPlayerStateRef.current = onPlayerState;
 
-  useEffect(() => {
+  // The pending save carries its own id and values: by the time a switch flushes it, the
+  // active recording and the sliders already belong to the next one.
+  const flushSave = useCallback(async () => {
+    const pending = pendingSaveRef.current;
+    if (!pending) return;
+    pendingSaveRef.current = null;
+    clearTimeout(pending.timer);
+    try {
+      await updateRecordingSettings(pending.id, pending.settings);
+    } catch {
+      setStoreProblem("Could not save the voice timing and balance on this device.");
+      return;
+    }
+    setStoreProblem(null);
+    setItems((prev) => prev?.map((item) => (item.meta.id === pending.id
+      ? { ...item, meta: { ...item.meta, ...pending.settings } }
+      : item)) ?? prev);
+  }, []);
+
+  useEffect(() => () => void flushSave(), [flushSave]);
+
+  const changeSettings = (change: Partial<ReplaySettings>) => {
     if (!activeId) return;
-    const meta = itemsRef.current?.find((item) => item.meta.id === activeId)?.meta;
-    if (!meta || (meta.syncOffsetMs === offsetMs && meta.balanceDb === balanceDb)) return;
-    const timer = setTimeout(() => {
-      void updateRecordingSettings(activeId, { syncOffsetMs: offsetMs, balanceDb }).catch(() => {});
-      setItems((prev) => prev?.map((item) => (item.meta.id === activeId
-        ? { ...item, meta: { ...item.meta, syncOffsetMs: offsetMs, balanceDb } }
-        : item)) ?? prev);
-    }, SETTINGS_SAVE_MS);
-    return () => clearTimeout(timer);
-  }, [activeId, offsetMs, balanceDb]);
+    const settings = { ...settingsRef.current, ...change };
+    settingsRef.current = settings;
+    setOffsetMs(settings.syncOffsetMs);
+    setBalanceDb(settings.balanceDb);
+    const pending = pendingSaveRef.current;
+    if (pending && pending.id !== activeId) void flushSave();
+    else if (pending) clearTimeout(pending.timer);
+    pendingSaveRef.current = { id: activeId, settings, timer: setTimeout(() => void flushSave(), SETTINGS_SAVE_MS) };
+  };
+  const changeOffset = (ms: number) => changeSettings({ syncOffsetMs: clampOffsetMs(ms) });
 
   // Runs inside the tap: the voice context resumes, the element is unlocked for the later
   // play() the playing event triggers, and the player is built while the gesture is live.
@@ -215,8 +249,14 @@ export function RecordingsClient() {
     void audio.play().catch(() => {});
     audio.pause();
 
-    setOffsetMs(clampOffsetMs(item.meta.syncOffsetMs ?? item.meta.defaultOffsetMs));
-    setBalanceDb(clampBalanceDb(item.meta.balanceDb));
+    void flushSave();
+    const settings = {
+      syncOffsetMs: clampOffsetMs(item.meta.syncOffsetMs ?? item.meta.defaultOffsetMs),
+      balanceDb: clampBalanceDb(item.meta.balanceDb),
+    };
+    settingsRef.current = settings;
+    setOffsetMs(settings.syncOffsetMs);
+    setBalanceDb(settings.balanceDb);
     setActiveId(item.meta.id);
     createPlayer();
     const start = replayStartVideoTime(buildRuns(item.meta.timeline, item.meta.durationMs / 1000));
@@ -225,6 +265,7 @@ export function RecordingsClient() {
   };
 
   const close = () => {
+    void flushSave();
     if (ready) player.pause();
     audioRef.current?.pause();
     setActiveId(null);
@@ -245,11 +286,14 @@ export function RecordingsClient() {
       return;
     }
     setConfirmDeleteId(null);
+    await flushSave();
     try {
       await deleteRecording(item.meta.id);
     } catch {
+      setStoreProblem("Could not delete that recording. Try again.");
       return;
     }
+    setStoreProblem(null);
     if (activeId === item.meta.id) close();
     URL.revokeObjectURL(item.url);
     setItems((prev) => prev?.filter((entry) => entry.meta.id !== item.meta.id) ?? prev);
@@ -273,6 +317,11 @@ export function RecordingsClient() {
           Your voice from the turns you recorded, played back over the song. Saved on this device only, and
           Safari can clear them after 7 days without a visit, so download the ones you want to keep.
         </p>
+        {storeProblem && (
+          <p role="alert" className="mt-3 text-xs" style={{ color: "var(--color-danger)" }}>
+            {storeProblem}
+          </p>
+        )}
       </div>
 
       {/* The player exists before any tap so it can be built inside one; until a recording
@@ -281,6 +330,7 @@ export function RecordingsClient() {
         ref={stageRef}
         data-testid="listen-back"
         aria-hidden={!active}
+        inert={!active}
         className={active
           ? "mt-6 w-full max-w-2xl rounded-2xl p-3 shadow-[var(--shadow-elevation-1)] sm:p-4"
           : "pointer-events-none absolute -left-[9999px] top-0 h-px w-px overflow-hidden opacity-0"}
@@ -339,7 +389,7 @@ export function RecordingsClient() {
               </div>
               <div className="mt-1 flex items-center gap-2">
                 <button
-                  onClick={() => setOffsetMs((value) => clampOffsetMs(value - OFFSET_NUDGE_MS))}
+                  onClick={() => changeOffset(settingsRef.current.syncOffsetMs - OFFSET_NUDGE_MS)}
                   className="flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-lg shadow-[var(--shadow-control)] transition-[filter] duration-150 hover:brightness-125"
                   style={{ background: "var(--color-dark-card)", color: "var(--color-text-secondary)" }}
                   aria-label={`Play the voice ${OFFSET_NUDGE_MS} ms later`}
@@ -351,12 +401,12 @@ export function RecordingsClient() {
                   max={SYNC_OFFSET_LIMIT_MS}
                   step={OFFSET_NUDGE_MS}
                   value={[offsetMs]}
-                  onValueChange={(next) => setOffsetMs(clampOffsetMs(typeof next === "number" ? next : next[0] ?? offsetMs))}
+                  onValueChange={(next) => changeOffset(typeof next === "number" ? next : next[0] ?? offsetMs)}
                   aria-label="Voice timing in milliseconds"
                   className="[&_[data-slot=slider-control]]:h-10"
                 />
                 <button
-                  onClick={() => setOffsetMs((value) => clampOffsetMs(value + OFFSET_NUDGE_MS))}
+                  onClick={() => changeOffset(settingsRef.current.syncOffsetMs + OFFSET_NUDGE_MS)}
                   className="flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-lg shadow-[var(--shadow-control)] transition-[filter] duration-150 hover:brightness-125"
                   style={{ background: "var(--color-dark-card)", color: "var(--color-text-secondary)" }}
                   aria-label={`Play the voice ${OFFSET_NUDGE_MS} ms earlier`}
@@ -369,7 +419,7 @@ export function RecordingsClient() {
                 reported while you sang.{" "}
                 {offsetMs !== active.meta.defaultOffsetMs && (
                   <button
-                    onClick={() => setOffsetMs(clampOffsetMs(active.meta.defaultOffsetMs))}
+                    onClick={() => changeOffset(active.meta.defaultOffsetMs)}
                     className="cursor-pointer font-semibold underline underline-offset-2"
                     style={{ color: "var(--color-primary-soft)" }}
                   >
@@ -394,7 +444,7 @@ export function RecordingsClient() {
                 max={BALANCE_MAX_DB}
                 step={1}
                 value={[balanceDb]}
-                onValueChange={(next) => setBalanceDb(clampBalanceDb(typeof next === "number" ? next : next[0] ?? balanceDb))}
+                onValueChange={(next) => changeSettings({ balanceDb: clampBalanceDb(typeof next === "number" ? next : next[0] ?? balanceDb) })}
                 aria-label="Voice level against the music in decibels"
                 className="mt-1 [&_[data-slot=slider-control]]:h-10"
               />
@@ -455,6 +505,7 @@ export function RecordingsClient() {
                       {new Date(item.meta.createdAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}
                       {", "}
                       <span data-testid="recording-duration">{formatDuration(item.meta.durationMs / 1000)}</span>
+                      {!item.meta.complete && <span data-testid="recording-cut-short">, cut short</span>}
                     </p>
                     <div className="mt-2 flex flex-wrap gap-2">
                       <button

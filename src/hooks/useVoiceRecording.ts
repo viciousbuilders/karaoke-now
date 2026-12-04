@@ -2,10 +2,16 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { detectBrowser } from "~/lib/browser";
+import { showRecordingNotice } from "~/lib/recordingNotice";
 import { recordingStoreAvailable } from "~/lib/recordingStore";
-import { pickRecordingMimeType } from "~/lib/recordingTimeline";
-import { startVoiceRecording, type RecordingRoomConfig, type VoiceRecording, type VoiceTap } from "~/lib/voiceRecorder";
+import { formatDuration, pickRecordingMimeType } from "~/lib/recordingTimeline";
+import {
+  prefersMp4Recording,
+  startVoiceRecording,
+  type RecordingRoomConfig,
+  type VoiceRecording,
+  type VoiceTap,
+} from "~/lib/voiceRecorder";
 import type { YouTubePlayerHandle } from "./useYouTubePlayer";
 
 const MARK_INTERVAL_MS = 1000;
@@ -25,7 +31,7 @@ interface UseVoiceRecordingReturn {
   mimeType: string | null;
   recording: boolean;
   elapsedSec: number;
-  savedId: string | null;
+  // Only a failed start; how the save ended goes to the recording notice, which outlives the turn
   problem: string | null;
   start: () => void;
   stop: () => void;
@@ -39,7 +45,6 @@ export function useVoiceRecording({ getVoiceTap, player, active, videoId, title,
   const [mimeType, setMimeType] = useState<string | null>(null);
   const [recording, setRecording] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
-  const [savedId, setSavedId] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const sessionRef = useRef<VoiceRecording | null>(null);
   const getVoiceTapRef = useRef(getVoiceTap);
@@ -49,7 +54,7 @@ export function useVoiceRecording({ getVoiceTap, player, active, videoId, title,
 
   useEffect(() => {
     if (typeof MediaRecorder === "undefined" || !recordingStoreAvailable()) return;
-    setMimeType(pickRecordingMimeType((type) => MediaRecorder.isTypeSupported(type), detectBrowser().name === "Safari"));
+    setMimeType(pickRecordingMimeType((type) => MediaRecorder.isTypeSupported(type), prefersMp4Recording()));
   }, []);
 
   const mark = useCallback(async () => {
@@ -73,8 +78,10 @@ export function useVoiceRecording({ getVoiceTap, player, active, videoId, title,
       videoId: currentVideoId,
       title: currentTitle,
       config: currentConfig,
-      onSaved: setSavedId,
-      onFailed: () => setProblem("This device could not save the recording"),
+      onSaved: () => showRecordingNotice(true, "Saved to My recordings on this device"),
+      onFailed: (savedSec) => showRecordingNotice(false, savedSec > 0
+        ? `Saved the first ${formatDuration(savedSec)} to My recordings. This device could not save the rest.`
+        : "This device could not save the recording"),
       onEnded: () => {
         if (sessionRef.current !== session) return;
         sessionRef.current = null;
@@ -87,7 +94,6 @@ export function useVoiceRecording({ getVoiceTap, player, active, videoId, title,
     }
     sessionRef.current = session;
     setRecording(true);
-    setSavedId(null);
     setProblem(null);
     setElapsedSec(0);
     void mark();
@@ -116,7 +122,6 @@ export function useVoiceRecording({ getVoiceTap, player, active, videoId, title,
       stop();
       return;
     }
-    setSavedId(null);
     setProblem(null);
   }, [active, stop]);
 
@@ -130,5 +135,5 @@ export function useVoiceRecording({ getVoiceTap, player, active, videoId, title,
 
   useEffect(() => () => sessionRef.current?.stop(), []);
 
-  return { mimeType, recording, elapsedSec, savedId, problem, start, stop, notePlayerState: () => void mark() };
+  return { mimeType, recording, elapsedSec, problem, start, stop, notePlayerState: () => void mark() };
 }

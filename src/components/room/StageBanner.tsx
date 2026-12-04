@@ -3,7 +3,7 @@
 import { useState, useEffect } from "react";
 import { useAudioLevel } from "~/hooks/useAudioLevel";
 import type { RoomState } from "~/types/room";
-import { Check, Circle, Crown, Mic, Music, Pencil, SkipForward, Square, Volume2, VolumeX, Plus } from "lucide-react";
+import { Circle, Crown, Mic, Music, Pencil, SkipForward, Square, Volume2, VolumeX, Plus } from "lucide-react";
 import { formatDuration } from "~/lib/recordingTimeline";
 import { AudioVisualizer } from "./AudioVisualizer";
 import { PlaybackControls } from "./PlaybackControls";
@@ -29,7 +29,7 @@ interface StageBannerProps {
   onPause?: () => void;
   onRestart?: () => void;
   // Records this turn on this device; absent when the browser cannot record
-  recorder?: { recording: boolean; elapsedSec: number; savedId: string | null; problem: string | null; start: () => void; stop: () => void };
+  recorder?: { recording: boolean; elapsedSec: number; problem: string | null; start: () => void; stop: () => void };
   playbackReady?: boolean;
   // Singer-local: own player volume; never broadcast
   onMixMusicGain?: (val: number) => void;
@@ -320,21 +320,22 @@ export function StageBanner({
 
           {onLoadVideo && <VideoUrlInput onLoad={onLoadVideo} label="Change" />}
 
-          {recorder && (recorder.recording || recorder.savedId || recorder.problem) && (
-            <p role="status" className="flex items-center gap-2 text-xs" style={{ color: recorder.problem && !recorder.recording ? "var(--color-danger)" : "var(--color-text-secondary)" }}>
-              {recorder.recording ? (
-                <>
-                  <span className="size-2 shrink-0 animate-pulse rounded-full motion-reduce:animate-none" style={{ background: "var(--color-danger)" }} aria-hidden="true" />
-                  <span className="tabular-nums">Recording {formatDuration(recorder.elapsedSec)}</span>
-                </>
-              ) : recorder.problem ? (
-                <span>{recorder.problem}</span>
-              ) : (
-                <>
-                  <Check size={13} className="shrink-0" style={{ color: "var(--color-success)" }} />
-                  <span>Saved to My recordings on this device</span>
-                </>
-              )}
+          {/* The live region changes only when recording starts or stops; the ticking
+              timer sits outside it so a screen reader does not read it every second */}
+          {recorder && (
+            <p role="status" className="sr-only">
+              {recorder.recording ? "Recording your turn" : ""}
+            </p>
+          )}
+          {recorder?.recording && (
+            <p className="flex items-center gap-2 text-xs" style={{ color: "var(--color-text-secondary)" }}>
+              <span className="size-2 shrink-0 animate-pulse rounded-full motion-reduce:animate-none" style={{ background: "var(--color-danger)" }} aria-hidden="true" />
+              <span className="tabular-nums">Recording {formatDuration(recorder.elapsedSec)}</span>
+            </p>
+          )}
+          {recorder && !recorder.recording && recorder.problem && (
+            <p role="alert" className="text-xs" style={{ color: "var(--color-danger)" }}>
+              {recorder.problem}
             </p>
           )}
 

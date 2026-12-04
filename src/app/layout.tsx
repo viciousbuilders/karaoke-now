@@ -6,6 +6,7 @@ import { TRPCReactProvider } from "~/trpc/react";
 import { TooltipProvider } from "~/components/ui/tooltip";
 import { ServiceWorkerRegistrar } from "~/components/ServiceWorkerRegistrar";
 import { Analytics } from "~/components/Analytics";
+import { RecordingNoticeToast } from "~/components/recordings/RecordingNoticeToast";
 import { SITE_DESCRIPTION, SITE_NAME, SITE_URL, socialMetadata } from "~/lib/seo";
 
 const DEFAULT_TITLE = "Online Karaoke Rooms - Sing Together with Friends, Free";
@@ -79,6 +80,7 @@ export default function RootLayout({
         <TRPCReactProvider>
           <TooltipProvider delay={250}>{children}</TooltipProvider>
         </TRPCReactProvider>
+        <RecordingNoticeToast />
         <ServiceWorkerRegistrar />
         <Analytics />
       </body>

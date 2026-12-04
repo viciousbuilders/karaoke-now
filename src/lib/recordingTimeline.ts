@@ -1,6 +1,7 @@
 // Pure maths for recorded turns: the voice-to-video timeline and the room config that
 // shaped what the singer heard. No player, recorder or React here.
 
+import { computeSyncAction, type SyncAction } from "./syncMath";
 import { VOICE_EFFECTS, type VoiceEffect } from "./voiceEffects";
 import { resolveGains } from "./volumeModel";
 
@@ -129,40 +130,83 @@ export function buildRuns(samples: readonly TimelineSample[], durationSec: numbe
 
 // Multivalued after a seek back: the take nearest the voice already playing wins, else
 // the earliest. Null outside every run, where nothing was sung to the video.
-export function recordingPositionFor(
+function placeOnRuns(
   runs: readonly TimelineRun[],
   videoTime: number,
   hint: number | null,
-): number | null {
+): { rec: number; run: number } | null {
   if (!Number.isFinite(videoTime)) return null;
-  let best: number | null = null;
+  let best: { rec: number; run: number } | null = null;
   let bestScore = Number.POSITIVE_INFINITY;
-  for (const run of runs) {
+  for (let index = 0; index < runs.length; index++) {
+    const run = runs[index];
+    if (!run) continue;
     const rec = videoTime - run.offset;
     if (rec < run.recStart || rec >= run.recEnd) continue;
     const score = hint === null || !Number.isFinite(hint) ? rec : Math.abs(rec - hint);
     if (score < bestScore) {
-      best = rec;
+      best = { rec, run: index };
       bestScore = score;
     }
   }
   return best;
 }
 
-export function voiceTargetFor(
+export function recordingPositionFor(
+  runs: readonly TimelineRun[],
+  videoTime: number,
+  hint: number | null,
+): number | null {
+  return placeOnRuns(runs, videoTime, hint)?.rec ?? null;
+}
+
+// What replay remembers between ticks: the stretch the voice was last placed on, and
+// where the voice last was, which stays the take hint while the voice is paused.
+export interface VoiceFollow {
+  run: number | null;
+  voice: number | null;
+  persistTicks: number;
+}
+
+export const VOICE_FOLLOW_RESET: VoiceFollow = { run: null, voice: null, persistTicks: 0 };
+
+export type VoiceStep = { kind: "pause" } | { kind: "start"; target: number } | SyncAction;
+
+export interface VoiceFollowResult {
+  step: VoiceStep;
+  // Where the recording is at this video time, for the levels in force there
+  position: number | null;
+  follow: VoiceFollow;
+}
+
+// Crossing into another stretch jumps the target by the gap the video spent paused or
+// stalled while the singer sang on, so the voice is moved there instead of rate-nudged.
+export function followVoice(
   runs: readonly TimelineRun[],
   videoTime: number,
   offsetMs: number,
-  currentVoice: number | null,
   durationSec: number,
-): number | null {
+  voice: { paused: boolean; time: number },
+  follow: VoiceFollow,
+): VoiceFollowResult {
   const offsetSec = clampOffsetMs(offsetMs) / 1000;
-  const hint = currentVoice === null ? null : currentVoice - offsetSec;
-  const position = recordingPositionFor(runs, videoTime, hint);
-  if (position === null) return null;
-  const target = position + offsetSec;
-  if (target < 0 || target >= durationSec) return null;
-  return target;
+  const known = voice.paused ? follow.voice : voice.time;
+  const placed = placeOnRuns(runs, videoTime, known === null ? null : known - offsetSec);
+  const target = placed ? placed.rec + offsetSec : null;
+  if (!placed || target === null || target < 0 || target >= durationSec) {
+    return { step: { kind: "pause" }, position: null, follow: { run: null, voice: known, persistTicks: 0 } };
+  }
+  const placedFollow: VoiceFollow = { run: placed.run, voice: target, persistTicks: 0 };
+  if (voice.paused) return { step: { kind: "start", target }, position: placed.rec, follow: placedFollow };
+  if (follow.run !== null && follow.run !== placed.run) {
+    return { step: { kind: "seek", target }, position: placed.rec, follow: placedFollow };
+  }
+  const decision = computeSyncAction(target, voice.time, true, follow.persistTicks);
+  return {
+    step: decision.action,
+    position: placed.rec,
+    follow: { run: placed.run, voice: voice.time, persistTicks: decision.persistTicks },
+  };
 }
 
 export function replayStartVideoTime(runs: readonly TimelineRun[]): number {

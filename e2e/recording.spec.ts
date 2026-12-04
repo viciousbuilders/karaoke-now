@@ -6,12 +6,14 @@ import {
   playerTime,
   playerVideoId,
   probeLiveKitToken,
+  startOtherVideo,
   uniqueRoomCode,
   type RoomClient,
 } from "./fixtures/room";
 import { stubVideoTitle } from "./fixtures/youtubeStub";
 
 const VIDEO_ID = "dQw4w9WgXcQ";
+const OTHER_VIDEO_ID = "9bZkp7q19f0";
 const PLAYING = 1;
 const SYNC_TOLERANCE_S = 0.5;
 
@@ -36,6 +38,7 @@ async function singWithVideo(browser: Browser, name: string): Promise<RoomClient
 }
 
 interface StoredRecording {
+  syncOffsetMs: number | null;
   complete: boolean;
   bytes: number;
   mimeType: string;
@@ -72,6 +75,16 @@ function voiceTime(page: Page): Promise<number | null> {
   });
 }
 
+function voicePaused(page: Page): Promise<boolean | null> {
+  return page.evaluate(() => document.querySelector<HTMLAudioElement>('[data-testid="voice-audio"]')?.paused ?? null);
+}
+
+async function recordFor(client: RoomClient, timer: RegExp): Promise<void> {
+  await client.stage.getByRole("button", { name: "Record my turn", exact: true }).click();
+  await expect(client.stage.getByText(timer)).toBeVisible({ timeout: 15_000 });
+  await expect(client.stage.getByRole("status")).toHaveText("Recording your turn");
+}
+
 test("a singer records a turn and listens back to it over the video", async ({ browser, request }) => {
   const probe = await probeLiveKitToken(request);
   test.skip(probe.credentialsMissing, "LiveKit credentials are not configured for this environment");
@@ -83,9 +96,11 @@ test("a singer records a turn and listens back to it over the video", async ({ b
 
   const recordedFrom = (await playerTime(alice.page)) ?? 0;
   await record.click();
-  await expect(alice.stage.getByRole("status")).toHaveText(/Recording 0:0[3-9]/, { timeout: 15_000 });
+  await expect(alice.stage.getByText(/Recording 0:0[3-9]/)).toBeVisible({ timeout: 15_000 });
+  // The live region says the state once; the ticking timer stays out of it
+  await expect(alice.stage.getByRole("status")).toHaveText("Recording your turn");
   await alice.stage.getByRole("button", { name: "Stop recording", exact: true }).click();
-  await expect(alice.stage.getByRole("status")).toContainText("Saved to My recordings");
+  await expect(alice.page.getByTestId("recording-notice")).toContainText("Saved to My recordings");
 
   await alice.page.goto("/recordings");
   const card = alice.page.getByTestId("recording-card");
@@ -112,16 +127,16 @@ test("a recording keeps going through a mute and saves when the singer leaves th
   expect(probe.status, probe.body.error ?? "").toBe(200);
 
   const bob = await singWithVideo(browser, "Bob");
-  await bob.stage.getByRole("button", { name: "Record my turn", exact: true }).click();
-  await expect(bob.stage.getByRole("status")).toHaveText(/Recording 0:0[1-9]/, { timeout: 15_000 });
+  await recordFor(bob, /Recording 0:0[1-9]/);
 
   // exact: "Mute microphone" is a substring of "Unmute microphone"
   await bob.page.getByRole("button", { name: "Mute microphone", exact: true }).click();
   await expect(bob.page.getByRole("button", { name: "Unmute microphone", exact: true })).toBeVisible();
-  await expect(bob.stage.getByRole("status")).toHaveText(/Recording 0:0[3-9]/, { timeout: 15_000 });
+  await expect(bob.stage.getByText(/Recording 0:0[3-9]/)).toBeVisible({ timeout: 15_000 });
 
   await bob.stage.getByRole("button", { name: "Finish Turn" }).click();
   await expect(bob.stage.getByRole("heading", { name: "The stage is ready" })).toBeVisible();
+  await expect(bob.page.getByTestId("recording-notice")).toContainText("Saved to My recordings");
 
   await expect.poll(async () => (await storedRecordings(bob.page)).filter((r) => r.complete && r.bytes > 0).length).toBe(1);
   const [stored] = await storedRecordings(bob.page);
@@ -144,10 +159,49 @@ test("leaving the room mid-recording saves what was recorded", async ({ browser,
   expect(probe.status, probe.body.error ?? "").toBe(200);
 
   const carol = await singWithVideo(browser, "Carol");
-  await carol.stage.getByRole("button", { name: "Record my turn", exact: true }).click();
-  await expect(carol.stage.getByRole("status")).toHaveText(/Recording 0:0[2-9]/, { timeout: 15_000 });
+  await recordFor(carol, /Recording 0:0[2-9]/);
   await carol.page.getByRole("button", { name: "Exit Room" }).click();
   await expect(carol.page).toHaveURL(/\/$/);
+  await expect(carol.page.getByTestId("recording-notice")).toContainText("Saved to My recordings");
 
   await expect.poll(async () => (await storedRecordings(carol.page)).filter((r) => r.complete && r.bytes > 0).length).toBe(1);
+});
+
+test("listen back keeps a timing change made just before closing and never plays over another video", async ({ browser, request }) => {
+  const probe = await probeLiveKitToken(request);
+  test.skip(probe.credentialsMissing, "LiveKit credentials are not configured for this environment");
+  expect(probe.status, probe.body.error ?? "").toBe(200);
+
+  const dana = await singWithVideo(browser, "Dana");
+  await recordFor(dana, /Recording 0:0[5-9]/);
+  await dana.stage.getByRole("button", { name: "Stop recording", exact: true }).click();
+  await expect.poll(async () => (await storedRecordings(dana.page)).filter((r) => r.complete).length).toBe(1);
+
+  await dana.page.goto("/recordings");
+  const card = dana.page.getByTestId("recording-card");
+  const stage = dana.page.getByTestId("listen-back");
+  await card.getByRole("button", { name: "Listen back" }).click();
+  await expect.poll(() => voiceTime(dana.page)).toBeGreaterThan(0.5);
+
+  // Closing inside the save delay must still store the change
+  const [before] = await storedRecordings(dana.page);
+  const expected = (before?.syncOffsetMs ?? before?.defaultOffsetMs ?? 0) + 10;
+  await stage.getByRole("button", { name: "Play the voice 10 ms earlier" }).click();
+  await stage.getByRole("button", { name: "Close listen back" }).click();
+  await expect.poll(async () => (await storedRecordings(dana.page))[0]?.syncOffsetMs).toBe(expected);
+
+  await card.getByRole("button", { name: "Listen back" }).click();
+  await expect(stage).toContainText(`Voice ${expected} ms earlier`);
+  await expect.poll(() => voiceTime(dana.page)).toBeGreaterThan(0.5);
+  expect(await voicePaused(dana.page)).toBe(false);
+
+  // A suggested video started from the player's controls, at a moment the voice covers
+  await startOtherVideo(dana.page, OTHER_VIDEO_ID, (await playerTime(dana.page)) ?? 0);
+  await expect.poll(() => playerVideoId(dana.page)).toBe(OTHER_VIDEO_ID);
+  await expect.poll(() => playerState(dana.page)).toBe(PLAYING);
+  await expect.poll(() => voicePaused(dana.page), { timeout: 1500 }).toBe(true);
+  const heldAt = await voiceTime(dana.page);
+  await dana.page.waitForTimeout(800);
+  expect(await voicePaused(dana.page)).toBe(true);
+  expect(await voiceTime(dana.page)).toBe(heldAt);
 });

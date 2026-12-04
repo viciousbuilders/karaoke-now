@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { computeSyncAction } from "~/lib/syncMath";
 import {
   appendConfigChange,
   buildRuns,
@@ -7,6 +8,7 @@ import {
   CONFIG_COALESCE_S,
   describeConfig,
   diffConfig,
+  followVoice,
   formatDuration,
   latencyOffsetMs,
   pickRecordingMimeType,
@@ -16,7 +18,7 @@ import {
   replayStartVideoTime,
   RUN_BREAK_S,
   SYNC_OFFSET_LIMIT_MS,
-  voiceTargetFor,
+  VOICE_FOLLOW_RESET,
   type RecordingConfig,
   type TimelineSample,
 } from "~/lib/recordingTimeline";
@@ -154,29 +156,78 @@ describe("recordingPositionFor", () => {
   });
 });
 
-describe("voiceTargetFor", () => {
+describe("followVoice", () => {
   const runs = buildRuns([playing(0, 30)], 20);
+  const pausedVoice = { paused: true, time: 0 };
 
   it("plays the voice early by a positive offset", () => {
-    expect(voiceTargetFor(runs, 35, 120, null, 20)).toBeCloseTo(5.12, 10);
+    const result = followVoice(runs, 35, 120, 20, pausedVoice, VOICE_FOLLOW_RESET);
+    expect(result.step.kind).toBe("start");
+    expect(result.step.kind === "start" && result.step.target).toBeCloseTo(5.12, 10);
+    expect(result.position).toBeCloseTo(5, 10);
   });
 
   it("plays the voice late by a negative offset", () => {
-    expect(voiceTargetFor(runs, 35, -200, null, 20)).toBeCloseTo(4.8, 10);
+    const result = followVoice(runs, 35, -200, 20, pausedVoice, VOICE_FOLLOW_RESET);
+    expect(result.step.kind === "start" && result.step.target).toBeCloseTo(4.8, 10);
   });
 
   it("waits rather than clamping when a late offset puts the target before the start", () => {
-    expect(voiceTargetFor(runs, 30.1, -200, null, 20)).toBeNull();
+    expect(followVoice(runs, 30.1, -200, 20, pausedVoice, VOICE_FOLLOW_RESET).step).toEqual({ kind: "pause" });
   });
 
   it("stops at the end of the recording", () => {
-    expect(voiceTargetFor(runs, 49.95, 100, null, 20)).toBeNull();
+    expect(followVoice(runs, 49.95, 100, 20, pausedVoice, VOICE_FOLLOW_RESET).step).toEqual({ kind: "pause" });
   });
 
-  it("uses the voice position minus the offset as the continuity hint", () => {
+  it("uses the playing voice minus the offset as the continuity hint", () => {
     const seekBack = buildRuns([playing(0, 0), paused(30, 30), playing(30.5, 10)], 100);
-    expect(voiceTargetFor(seekBack, 20, 500, 41, 100)).toBeCloseTo(41, 10);
-    expect(voiceTargetFor(seekBack, 20, 500, 20.5, 100)).toBeCloseTo(20.5, 10);
+    const later = followVoice(seekBack, 20, 500, 100, { paused: false, time: 41 }, VOICE_FOLLOW_RESET);
+    expect(later.position).toBeCloseTo(40.5, 10);
+    expect(later.follow.run).toBe(1);
+    const earlier = followVoice(seekBack, 20, 500, 100, { paused: false, time: 20.5 }, VOICE_FOLLOW_RESET);
+    expect(earlier.position).toBeCloseTo(20, 10);
+    expect(earlier.follow.run).toBe(0);
+  });
+
+  it("moves the voice straight across a 0.8 s pause boundary that a nudge would take seconds to close", () => {
+    const stretched = buildRuns([playing(0, 0), playing(5, 5), paused(10, 10), playing(10.8, 10), playing(15, 14.2)], 20);
+    const before = followVoice(stretched, 9.9, 0, 20, { paused: false, time: 9.9 }, VOICE_FOLLOW_RESET);
+    expect(before.follow.run).toBe(0);
+    const after = followVoice(stretched, 10.15, 0, 20, { paused: false, time: 10.15 }, before.follow);
+    expect(after.step.kind).toBe("seek");
+    expect(after.step.kind === "seek" && after.step.target).toBeCloseTo(10.95, 10);
+    expect(after.follow.run).toBe(1);
+    expect(computeSyncAction(10.95, 10.15, true, 0).action.kind).toBe("nudge");
+  });
+
+  it("moves the voice straight across a jump smaller than the run break too", () => {
+    const stretched = buildRuns([playing(0, 0), paused(10, 10), playing(10.3, 10)], 20);
+    const before = followVoice(stretched, 9.95, 0, 20, { paused: false, time: 9.95 }, VOICE_FOLLOW_RESET);
+    const after = followVoice(stretched, 10.2, 0, 20, { paused: false, time: 10.2 }, before.follow);
+    expect(after.step.kind === "seek" && after.step.target).toBeCloseTo(10.5, 10);
+  });
+
+  it("still nudges small drift inside one stretch", () => {
+    const first = followVoice(runs, 35, 0, 20, { paused: false, time: 5 }, VOICE_FOLLOW_RESET);
+    const next = followVoice(runs, 35.45, 0, 20, { paused: false, time: 5.25 }, first.follow);
+    expect(next.step).toEqual({ kind: "nudge", rate: 1.05 });
+    expect(next.follow.run).toBe(0);
+  });
+
+  it("keeps the nearest take while the voice is paused for a pause or buffer", () => {
+    const seekBack = buildRuns([playing(0, 0), paused(30, 30), playing(30.5, 10)], 100);
+    const playingLate = followVoice(seekBack, 19.9, 0, 100, { paused: false, time: 40.4 }, VOICE_FOLLOW_RESET);
+    const resumed = followVoice(seekBack, 20, 0, 100, { paused: true, time: 40.4 }, playingLate.follow);
+    expect(resumed.step.kind === "start" && resumed.step.target).toBeCloseTo(40.5, 10);
+    const fresh = followVoice(seekBack, 20, 0, 100, { paused: true, time: 0 }, VOICE_FOLLOW_RESET);
+    expect(fresh.step.kind === "start" && fresh.step.target).toBeCloseTo(20, 10);
+  });
+
+  it("remembers where the voice was when the video leaves every stretch", () => {
+    const result = followVoice(runs, 60, 0, 20, { paused: false, time: 19.9 }, { run: 0, voice: 19.6, persistTicks: 0 });
+    expect(result.step).toEqual({ kind: "pause" });
+    expect(result.follow).toEqual({ run: null, voice: 19.9, persistTicks: 0 });
   });
 });
 

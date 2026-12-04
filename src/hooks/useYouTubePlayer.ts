@@ -66,6 +66,8 @@ export interface YouTubePlayerHandle {
   getDuration: () => Promise<number>;
   getTitle: () => Promise<string | null>;
   getLoadedVideoId: () => Promise<string | null>;
+  // What the player shows now, which differs from the loaded id once its own controls start another video
+  getPlayingVideoId: () => Promise<string | null>;
   isReady: () => Promise<boolean>;
 }
 
@@ -224,6 +226,7 @@ export function useYouTubePlayer({ onStateChange, controls = false }: UseYouTube
     getDuration: async () => playerRef.current?.getDuration() ?? 0,
     getTitle: async () => playerRef.current?.getVideoData()?.title || null,
     getLoadedVideoId: async () => loadedVideoIdRef.current,
+    getPlayingVideoId: async () => playerRef.current?.getVideoData()?.video_id || null,
     isReady: async () => readyRef.current,
   });
 

@@ -123,6 +123,7 @@ interface YouTubeStubHandle {
   time: () => number | null;
   rate: () => number | null;
   videoId: () => string | null;
+  startOther: (videoId: string, startSeconds: number) => void;
 }
 
 type StubWindow = Window & { __ytStub?: YouTubeStubHandle };
@@ -137,6 +138,10 @@ export function playerState(page: Page): Promise<number | null> {
 
 export function playerVideoId(page: Page): Promise<string | null> {
   return page.evaluate(() => (window as StubWindow).__ytStub?.videoId() ?? null);
+}
+
+export function startOtherVideo(page: Page, videoId: string, startSeconds: number): Promise<void> {
+  return page.evaluate(([id, at]) => (window as StubWindow).__ytStub?.startOther(id, at), [videoId, startSeconds] as const);
 }
 
 export async function playerDrift(pages: [Page, Page]): Promise<number> {

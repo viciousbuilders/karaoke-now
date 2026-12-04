@@ -1,6 +1,8 @@
 // One recorded turn. Framework-free because the turn can end inside a React unmount,
 // and the save must not depend on a mounted component.
 
+import { isIOSDevice } from "./audioRoutes";
+import { detectBrowser } from "./browser";
 import { createLogger } from "./logger";
 import { warmRecordingStore, writeRecording, type RecordingMeta } from "./recordingStore";
 import {
@@ -44,8 +46,15 @@ interface StartOptions {
   title: string | null;
   config: RecordingRoomConfig;
   onSaved: (id: string) => void;
-  onFailed: () => void;
+  // savedSec: the length of what the store kept before it refused a write, 0 for nothing
+  onFailed: (savedSec: number) => void;
   onEnded: () => void;
+}
+
+// Every iOS browser is WebKit, and home screen apps and in-app browsers drop the Safari
+// token, so iOS is matched by device; WebKit records AAC in MP4 everywhere.
+export function prefersMp4Recording(): boolean {
+  return isIOSDevice() || detectBrowser().name === "Safari";
 }
 
 function finitePositive(value: number | undefined): number | undefined {
@@ -67,7 +76,10 @@ export function startVoiceRecording({ tap, mimeType, videoId, title, config, onS
   // The context's clock renders the recorded audio, so the timeline is written on it;
   // a context that stops rendering ends the recording before the two can diverge.
   const startedAt = ctx.currentTime;
-  const elapsed = () => Math.max(0, ctx.currentTime - startedAt);
+  let endedAt: number | null = null;
+  const elapsed = () => Math.max(0, (endedAt ?? ctx.currentTime) - startedAt);
+  // The audio ends at stop() or the recorder's own stop, not when the last write lands
+  const freeze = () => { endedAt ??= ctx.currentTime; };
 
   let roomConfig = config;
   let micGain = tap.micGain();
@@ -96,21 +108,24 @@ export function startVoiceRecording({ tap, mimeType, videoId, title, config, onS
 
   let seq = 0;
   let storedBytes = 0;
+  let storedMs = 0;
   let failed = false;
   let stopping = false;
   let finished = false;
   let queue: Promise<void> = Promise.resolve();
 
   // Bytes count only once written, so the meta never claims a chunk the store lost
-  const persist = (chunk?: { seq: number; blob: Blob }) => {
+  const persist = (chunk?: { seq: number; blob: Blob }, complete = false) => {
     queue = queue.then(async () => {
       if (failed) return;
       const bytes = storedBytes + (chunk?.blob.size ?? 0);
       if (bytes === 0) return;
+      const durationMs = Math.round(elapsed() * 1000);
       const snapshot: RecordingMeta = {
         ...meta,
         bytes,
-        durationMs: Math.round(elapsed() * 1000),
+        durationMs,
+        complete,
         timeline: [...meta.timeline],
         configEvents: [...meta.configEvents],
         latency: { ...meta.latency },
@@ -118,6 +133,7 @@ export function startVoiceRecording({ tap, mimeType, videoId, title, config, onS
       try {
         await writeRecording(snapshot, chunk);
         storedBytes = bytes;
+        storedMs = durationMs;
       } catch (err) {
         failed = true;
         log.error("Saving a recording failed:", err);
@@ -130,10 +146,10 @@ export function startVoiceRecording({ tap, mimeType, videoId, title, config, onS
   const finish = () => {
     if (finished) return;
     finished = true;
+    freeze();
     ctx.removeEventListener("statechange", onContextState);
-    meta.complete = true;
-    void persist().then(() => {
-      if (failed) onFailed();
+    void persist(undefined, true).then(() => {
+      if (failed) onFailed(storedBytes > 0 ? storedMs / 1000 : 0);
       else if (storedBytes > 0) onSaved(meta.id);
     });
     onEnded();
@@ -143,6 +159,7 @@ export function startVoiceRecording({ tap, mimeType, videoId, title, config, onS
   function stop() {
     if (finished || stopping) return;
     stopping = true;
+    freeze();
     if (recorder.state !== "inactive") {
       try {
         recorder.stop();
@@ -181,7 +198,7 @@ export function startVoiceRecording({ tap, mimeType, videoId, title, config, onS
     videoId,
     elapsed,
     mark: (videoSeconds, playing, ageSec) => {
-      if (finished) return;
+      if (finished || stopping) return;
       const now = elapsed();
       meta.timeline.push({ rec: Math.max(0, now - Math.max(0, ageSec)), video: videoSeconds, playing });
       const gain = tap.micGain();
@@ -196,7 +213,7 @@ export function startVoiceRecording({ tap, mimeType, videoId, title, config, onS
       }
     },
     setConfig: (next) => {
-      if (finished) return;
+      if (finished || stopping) return;
       const change = diffConfig({ ...roomConfig, micGain }, { ...next, micGain });
       roomConfig = next;
       if (change) meta.configEvents = appendConfigChange(meta.configEvents, elapsed(), change);
