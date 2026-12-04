@@ -3,7 +3,8 @@
 import { useState, useEffect } from "react";
 import { useAudioLevel } from "~/hooks/useAudioLevel";
 import type { RoomState } from "~/types/room";
-import { Crown, Mic, Music, Pencil, SkipForward, Volume2, VolumeX, Plus } from "lucide-react";
+import { Check, Circle, Crown, Mic, Music, Pencil, SkipForward, Square, Volume2, VolumeX, Plus } from "lucide-react";
+import { formatDuration } from "~/lib/recordingTimeline";
 import { AudioVisualizer } from "./AudioVisualizer";
 import { PlaybackControls } from "./PlaybackControls";
 import { VideoUrlInput } from "./VideoUrlInput";
@@ -27,6 +28,8 @@ interface StageBannerProps {
   onPlay?: () => void;
   onPause?: () => void;
   onRestart?: () => void;
+  // Records this turn on this device; absent when the browser cannot record
+  recorder?: { recording: boolean; elapsedSec: number; savedId: string | null; start: () => void; stop: () => void };
   playbackReady?: boolean;
   // Singer-local: own player volume; never broadcast
   onMixMusicGain?: (val: number) => void;
@@ -57,6 +60,7 @@ export function StageBanner({
   onPlay,
   onPause,
   onRestart,
+  recorder,
   playbackReady = false,
   onMixMusicGain,
   mixMusicValue = 70,
@@ -316,7 +320,41 @@ export function StageBanner({
 
           {onLoadVideo && <VideoUrlInput onLoad={onLoadVideo} label="Change" />}
 
-          <div className="grid grid-cols-1 gap-2 pt-1">
+          {recorder && (recorder.recording || recorder.savedId) && (
+            <p role="status" className="flex items-center gap-2 text-xs" style={{ color: "var(--color-text-secondary)" }}>
+              {recorder.recording ? (
+                <>
+                  <span className="size-2 shrink-0 animate-pulse rounded-full motion-reduce:animate-none" style={{ background: "var(--color-danger)" }} aria-hidden="true" />
+                  <span className="tabular-nums">Recording {formatDuration(recorder.elapsedSec)}</span>
+                </>
+              ) : (
+                <>
+                  <Check size={13} className="shrink-0" style={{ color: "var(--color-success)" }} />
+                  <span>
+                    Saved to{" "}
+                    <a href="/recordings" target="_blank" rel="noopener" className="font-semibold underline underline-offset-4" style={{ color: "var(--color-primary-soft)" }}>
+                      My recordings
+                    </a>{" "}
+                    on this device
+                  </span>
+                </>
+              )}
+            </p>
+          )}
+
+          <div className={`grid ${recorder ? "grid-cols-2" : "grid-cols-1"} gap-2 pt-1`}>
+            {recorder && (
+              <button
+                onClick={recorder.recording ? recorder.stop : recorder.start}
+                className="flex min-h-10 cursor-pointer items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold shadow-[var(--shadow-control)] transition-[background-color,filter] duration-150 hover:brightness-125"
+                style={{ background: "var(--color-dark-card)", color: recorder.recording ? "var(--color-danger)" : "var(--color-text-secondary)" }}
+              >
+                {recorder.recording
+                  ? <Square size={11} fill="currentColor" aria-hidden="true" />
+                  : <Circle size={11} fill="currentColor" aria-hidden="true" style={{ color: "var(--color-danger)" }} />}
+                {recorder.recording ? "Stop recording" : "Record my turn"}
+              </button>
+            )}
             <button
               onClick={onFinishSinging}
               className="min-h-10 cursor-pointer rounded-xl px-3 py-2 text-xs font-semibold shadow-[var(--shadow-control)] transition-[background-color,filter] duration-150 hover:brightness-125"

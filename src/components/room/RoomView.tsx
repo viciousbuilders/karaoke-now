@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useCallback, useRef } from "react";
+import { useEffect, useState, useCallback, useMemo, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { useRoomState } from "~/hooks/useRoomState";
 import { useLiveKit, MIC_ON_PREF_KEY } from "~/hooks/useLiveKit";
@@ -28,6 +28,7 @@ import { readStoredSyncOffset, readStoredSyncAuto, readStoredSyncOffsetFor } fro
 import { useAutoSyncOffset } from "~/hooks/useAutoSyncOffset";
 import { useSingerAudio } from "~/hooks/useSingerAudio";
 import { useVolumeMix } from "~/hooks/useVolumeMix";
+import { useVoiceRecording } from "~/hooks/useVoiceRecording";
 import { DEFAULT_PERSON_MIX, personMixKey } from "~/lib/volumeModel";
 import { playReactionSound } from "./ReactionBar";
 import { startSilentUnlock, stopSilentUnlock } from "~/lib/silentUnlock";
@@ -178,6 +179,8 @@ export function RoomView({ roomCode, playerName, onRename, onNameRejected }: Roo
     setVoiceEffect,
     effectWetDry,
     setEffectWetDry,
+    isSinging,
+    getVoiceTap,
   } = useLiveKit({
     roomCode,
     playerName,
@@ -234,8 +237,11 @@ export function RoomView({ roomCode, playerName, onRename, onNameRejected }: Roo
   // wire, so they all want the seconds and the same fallback for a missing player.
   const readPlayerTime = useCallback(async () => (await playerRef.current?.getTime())?.seconds ?? 0, []);
 
+  const recordingMarkRef = useRef<(() => void) | null>(null);
+
   const handlePlayerStateChange = useCallback((state: number) => {
     if (!isMyTurnForPlayerRef.current) return;
+    recordingMarkRef.current?.();
     // 1 = playing, 5 = cued: the video metadata is available in both
     if ((state === 1 || state === 5) && !songNameRef.current) {
       void playerRef.current?.getTitle().then((title) => { if (title) setSongName(title); });
@@ -331,6 +337,27 @@ export function RoomView({ roomCode, playerName, onRename, onNameRejected }: Roo
   });
 
   const singerMix = singerMixKey ? people[singerMixKey] ?? DEFAULT_PERSON_MIX : DEFAULT_PERSON_MIX;
+
+  const singingNCActive = resolveCaptureProfile({ purpose: "singing", micMode, talkingNC, singingNC }).nc;
+  const recordingConfig = useMemo(() => ({
+    effect: voiceEffect,
+    wetDry: effectWetDry,
+    micOn: isMicEnabled,
+    noiseCancellation: singingNCActive,
+    master,
+    music,
+    deafened,
+    micChecking,
+  }), [voiceEffect, effectWetDry, isMicEnabled, singingNCActive, master, music, deafened, micChecking]);
+  const recorder = useVoiceRecording({
+    getVoiceTap,
+    player,
+    active: isMyTurn && isSinging && roomState.video !== null,
+    videoId: roomState.video?.videoId ?? null,
+    title: songName,
+    config: recordingConfig,
+  });
+  recordingMarkRef.current = recorder.notePlayerState;
 
   // Level sources, not levels: the meters smooth these at ~13Hz inside the leaf that
   // draws them, so a tick never re-renders the room
@@ -978,6 +1005,7 @@ export function RoomView({ roomCode, playerName, onRename, onNameRejected }: Roo
                 onPlay={isMyTurn ? handleTransportPlay : undefined}
                 onPause={isMyTurn ? handleTransportPause : undefined}
                 onRestart={isMyTurn ? () => { player.seek(0); player.play(); broadcastNow(true, 0); } : undefined}
+                recorder={isMyTurn && isSinging && recorder.mimeType ? recorder : undefined}
                 playbackReady={playerReady}
                 onMixMusicGain={setMusic}
                 mixMusicValue={Math.round(music * 100)}

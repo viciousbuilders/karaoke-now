@@ -42,7 +42,7 @@ npm run build            # Production build
 npm run deploy:party     # Deploy the worker to Cloudflare (wrangler deploy)
 ```
 
-Vitest covers the pure models only (`src/lib/syncMath.ts`, `src/lib/volumeModel.ts`, `src/lib/audioProfile.ts`, `src/lib/audioRoutes.ts`, `src/lib/micErrors.ts`, `src/shared/protocol.ts`, the logging gate and analytics privacy helpers in `src/lib/logger.ts` and `src/lib/analytics.ts`, plus the security-relevant pure functions in `party/http.ts` and `src/lib/apiBase.ts`); there is no component test layer. On this machine the default e2e ports may be taken by stray servers: `E2E_NEXT_PORT=3200 E2E_PARTY_PORT=1997 npm run e2e` is the reliable invocation.
+Vitest covers the pure models only (`src/lib/syncMath.ts`, `src/lib/volumeModel.ts`, `src/lib/recordingTimeline.ts`, `src/lib/audioProfile.ts`, `src/lib/audioRoutes.ts`, `src/lib/micErrors.ts`, `src/shared/protocol.ts`, the logging gate and analytics privacy helpers in `src/lib/logger.ts` and `src/lib/analytics.ts`, plus the security-relevant pure functions in `party/http.ts` and `src/lib/apiBase.ts`); there is no component test layer. On this machine the default e2e ports may be taken by stray servers: `E2E_NEXT_PORT=3200 E2E_PARTY_PORT=1997 npm run e2e` is the reliable invocation.
 
 ## Playwright E2E
 
@@ -121,6 +121,16 @@ singer player -> video-sync {playing, videoTime} -> Worker (stamps wallTime)
 - No user may touch the YouTube surface: `VideoStage` stacks a transparent blocker above the iframe, marks the player container `inert` (plus `tabindex=-1` on the frame for Safari), and the embed runs with `controls: 0, disablekb: 1`.
 - **What YouTube will not give us**: no audio access (music energy and full-mix recording are impossible), no ad/stream-limit signals (error classification is best-effort), decode position rather than speaker position (a sync floor no tuning breaks). Design around these, do not fight them.
 
+### Recording and Listen Back
+
+The singer can record their own turn (opt-in, "Record my turn" on the stage banner) and listen back at `/recordings`. YouTube audio never reaches the page, so a recording is the processed voice plus a timeline from recording time to video time and the room config at the time. Nothing is uploaded: `src/lib/recordingStore.ts` writes each 1s chunk to IndexedDB as it arrives.
+
+- **The recorder only reads the published signal.** `getVoiceTap()` lends `mixDestRef.current.stream` (post-effect, post-gain) and the mix context: no second `getUserMedia`, no node in the singer's graph, no line in `startSinging`/`stopSinging`/`cleanupMix`. Mute, micWatch restarts and NC swaps all feed that same destination, so a recording keeps going with silence in the gap; `resumeRoomAudio` never touches the singer's context.
+- **Every ending saves**: stop, turn end, video change, page hidden or `pagehide`, unmount, and the mix context leaving `running` (the timeline runs on its clock). `src/lib/voiceRecorder.ts` is framework-free so the save survives the room unmounting.
+- **Sync is a timeline, not one offset.** `src/lib/recordingTimeline.ts` turns state-change and 1s samples into slope-1 runs and inverts them on replay (multivalued after a seek back: nearest to the voice already playing wins). The voice starts on the replay player's own playing state and drift goes through `computeSyncAction`. The default offset is the reported base + output + input latency (positive plays the voice earlier); the manual control covers Bluetooth and the rest.
+- **Replay applies only the listening side.** Effect, wet/dry, mic gain and mute are baked into the audio; music, master, deafen and the mic check go through `resolveGains`, the voice as one person at default volume, ending in `createLimiter`. The replay player is its own visible embed with YouTube's controls, never the room's.
+- **WebKit records AAC in MP4, everything else Opus in WebM first**; no supported type hides Record. Safari evicts IndexedDB after 7 days of use without a visit (home screen apps keep their own count), so the page says so and asks for `navigator.storage.persist()`.
+
 ### Protocol Single Source
 
 `src/shared/protocol.ts` is the only place the wire protocol is declared: every `ClientMessage`/`ServerMessage` variant and `RoomState`/`VideoState`/`ParticipantStatus`/`ChatMessage` is a Zod schema with the TypeScript type inferred from it. `party/types.ts` and `src/types/room.ts` are thin re-exports and **must never declare a type of their own**. The server imports the schemas by relative path (`../src/shared/protocol`); the client goes through `~/shared/protocol`.
@@ -138,6 +148,7 @@ Adding a message: (1) variant in `src/shared/protocol.ts`, (2) handler in `party
 - **`usePartyClock`** - `time-sync` sampler, returns `serverOffsetRef` (median of min-RTT samples).
 - **`useSingerAudio`** - The one place that reaches into the LiveKit `Room` for the singer: `getTrack()` and `getStats()` callbacks.
 - **`useAudioLevel`** - Smoothed 0..1 meter level from any `() => number` source.
+- **`useVoiceRecording`** / **`useVoiceReplay`** - The singer's opt-in turn recording, and its listen-back loop on `/recordings` (see Recording and Listen Back).
 - **`useAudioDevices`** - Device enumeration, mic mode, Bluetooth route detection, and the Android built-in-mic preference (`builtInInputDeviceId`, null the moment the user picks a device explicitly).
 - **`useVolumeMix`** - Single source of truth for master, music and per-person `{volume, muted}`.
 - **`useWakeLock`**, **`useFlag`**, **`usePartySocket`** - as named.
@@ -161,7 +172,7 @@ Nothing in `src/` or `party/` may name `console`: biome's `suspicious/noConsole`
 
 - **`src/shared/log.ts`** is the core both runtimes wrap; it holds no state that outlives a call because it is bundled into the Durable Object and the Next server.
 - **`src/lib/logger.ts`** - `createLogger("LiveKit")` returns `debug/info/warn/error` with the bracket prefix (`[LiveKit] ...`). In production `debug`/`info` are dropped unless the debug gate is on (`karaoke-debug` in localStorage or `?debug` on any URL, persisted; `?debug=0` clears). `warn`/`error` always emit. Suppressed lines are gone, not retained.
-- **Namespaces are per module family**: `LiveKit`, `RoomState`, `PartySocket`, `AudioDevices`, `apiBase`, `KeyRotation`, `LiveKitToken`, `YouTubeSearch`, `tRPC`.
+- **Namespaces are per module family**: `LiveKit`, `RoomState`, `PartySocket`, `AudioDevices`, `apiBase`, `KeyRotation`, `LiveKitToken`, `YouTubeSearch`, `Recording`, `tRPC`.
 - **`party/log.ts`** is the worker's twin, gated on `PARTY_DEBUG`, armed via `configurePartyLog(this.env)` in `onStart()` (or at the top of `onRequest` for parties without one).
 - **`logger.error` is also the error-analytics path**: it feeds `app_error` through the sink `src/lib/analytics.ts` registers.
 

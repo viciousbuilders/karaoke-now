@@ -31,6 +31,17 @@ const CTX_RESUME_TIMEOUT_MS = 400;
 // mic owns the route still mixes at the rate the singer path publishes.
 const GRAPH_SAMPLE_RATE = 48000;
 
+// The one limiter setting: the room mix and the listen-back voice both end in it
+export function createLimiter(ctx: BaseAudioContext): DynamicsCompressorNode {
+  const limiter = ctx.createDynamicsCompressor();
+  limiter.threshold.value = LIMITER_THRESHOLD_DB;
+  limiter.knee.value = LIMITER_KNEE_DB;
+  limiter.ratio.value = LIMITER_RATIO;
+  limiter.attack.value = LIMITER_ATTACK_SEC;
+  limiter.release.value = LIMITER_RELEASE_SEC;
+  return limiter;
+}
+
 interface MixChain {
   identity: string;
   element: HTMLAudioElement | null;
@@ -227,12 +238,7 @@ export function createVoiceMixer(): VoiceMixer {
     masterNode.gain.value = masterValue;
     duckNode = ctx.createGain();
     duckNode.gain.value = duckValue;
-    limiterNode = ctx.createDynamicsCompressor();
-    limiterNode.threshold.value = LIMITER_THRESHOLD_DB;
-    limiterNode.knee.value = LIMITER_KNEE_DB;
-    limiterNode.ratio.value = LIMITER_RATIO;
-    limiterNode.attack.value = LIMITER_ATTACK_SEC;
-    limiterNode.release.value = LIMITER_RELEASE_SEC;
+    limiterNode = createLimiter(ctx);
 
     masterNode.connect(duckNode);
     duckNode.connect(limiterNode);

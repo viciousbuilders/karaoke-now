@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Mic, Users, Music, Lock, Search, Plus, LogIn, Eye, EyeOff, ChevronDown } from "lucide-react";
+import { Mic, Users, Music, Lock, Search, Plus, LogIn, Eye, EyeOff, ChevronDown, Headphones } from "lucide-react";
 import { SURFACE_LIFT } from "~/lib/surfaces";
 import { track } from "~/lib/analytics";
 import { writeSessionPref } from "~/lib/prefs";
@@ -476,6 +476,15 @@ export function HomeClient() {
       >
         <Search size={14} />
         Browse Public Rooms
+      </Link>
+
+      <Link
+        href="/recordings"
+        className="mt-1 flex min-h-10 items-center gap-1.5 px-3 text-xs font-semibold transition-colors hover:text-[var(--color-text-primary)]"
+        style={{ color: "var(--color-text-secondary)", fontFamily: "var(--font-display)" }}
+      >
+        <Headphones size={13} />
+        My recordings
       </Link>
 
       <button

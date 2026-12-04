@@ -1,0 +1,124 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+
+import { detectBrowser } from "~/lib/browser";
+import { recordingStoreAvailable } from "~/lib/recordingStore";
+import { pickRecordingMimeType } from "~/lib/recordingTimeline";
+import { startVoiceRecording, type RecordingRoomConfig, type VoiceRecording, type VoiceTap } from "~/lib/voiceRecorder";
+import type { YouTubePlayerHandle } from "./useYouTubePlayer";
+
+const MARK_INTERVAL_MS = 1000;
+const PLAYING = 1;
+
+interface UseVoiceRecordingParams {
+  getVoiceTap: () => VoiceTap | null;
+  player: YouTubePlayerHandle;
+  // The singer's own turn with the pipeline on air and a video on stage
+  active: boolean;
+  videoId: string | null;
+  title: string | null;
+  config: RecordingRoomConfig;
+}
+
+interface UseVoiceRecordingReturn {
+  mimeType: string | null;
+  recording: boolean;
+  elapsedSec: number;
+  savedId: string | null;
+  start: () => void;
+  stop: () => void;
+  // Call on every player state change, so pauses and seeks land on the timeline exactly
+  notePlayerState: () => void;
+}
+
+// Opt-in recording of the singer's turn. It ends on stop, on the turn ending, on the
+// video changing, on the page hiding and on unmount; every ending saves what it has.
+export function useVoiceRecording({ getVoiceTap, player, active, videoId, title, config }: UseVoiceRecordingParams): UseVoiceRecordingReturn {
+  const [mimeType, setMimeType] = useState<string | null>(null);
+  const [recording, setRecording] = useState(false);
+  const [elapsedSec, setElapsedSec] = useState(0);
+  const [savedId, setSavedId] = useState<string | null>(null);
+  const sessionRef = useRef<VoiceRecording | null>(null);
+  const getVoiceTapRef = useRef(getVoiceTap);
+  getVoiceTapRef.current = getVoiceTap;
+  const latestRef = useRef({ videoId, title, config });
+  latestRef.current = { videoId, title, config };
+
+  useEffect(() => {
+    if (typeof MediaRecorder === "undefined" || !recordingStoreAvailable()) return;
+    setMimeType(pickRecordingMimeType((type) => MediaRecorder.isTypeSupported(type), detectBrowser().name === "Safari"));
+  }, []);
+
+  const mark = useCallback(async () => {
+    const session = sessionRef.current;
+    if (!session) return;
+    const [state, time] = await Promise.all([player.getState(), player.getTime()]);
+    session.mark(time.seconds, state === PLAYING);
+  }, [player]);
+
+  const stop = useCallback(() => {
+    sessionRef.current?.stop();
+  }, []);
+
+  const start = useCallback(() => {
+    const { videoId: currentVideoId, title: currentTitle, config: currentConfig } = latestRef.current;
+    if (sessionRef.current || !mimeType || !currentVideoId) return;
+    const tap = getVoiceTapRef.current();
+    if (!tap) return;
+    const session = startVoiceRecording({
+      tap,
+      mimeType,
+      videoId: currentVideoId,
+      title: currentTitle,
+      config: currentConfig,
+      onSaved: (meta) => setSavedId(meta.id),
+      onEnded: () => {
+        if (sessionRef.current !== session) return;
+        sessionRef.current = null;
+        setRecording(false);
+      },
+    });
+    if (!session) return;
+    sessionRef.current = session;
+    setRecording(true);
+    setSavedId(null);
+    setElapsedSec(0);
+    void mark();
+  }, [mimeType, mark]);
+
+  useEffect(() => {
+    if (!recording) return;
+    const interval = setInterval(() => {
+      void mark();
+      setElapsedSec(Math.floor(sessionRef.current?.elapsed() ?? 0));
+    }, MARK_INTERVAL_MS);
+    // A hidden page may be frozen or killed, and a backgrounded capture can stall the
+    // context, so hiding ends the recording; the chunks already written are kept.
+    const onHide = () => { if (document.visibilityState === "hidden") stop(); };
+    document.addEventListener("visibilitychange", onHide);
+    window.addEventListener("pagehide", stop);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener("visibilitychange", onHide);
+      window.removeEventListener("pagehide", stop);
+    };
+  }, [recording, mark, stop]);
+
+  useEffect(() => {
+    if (active) setSavedId(null);
+    else stop();
+  }, [active, stop]);
+
+  useEffect(() => {
+    const session = sessionRef.current;
+    if (session && session.videoId !== videoId) session.stop();
+  }, [videoId]);
+
+  useEffect(() => { sessionRef.current?.setConfig(config); }, [config]);
+  useEffect(() => { sessionRef.current?.setTitle(title); }, [title]);
+
+  useEffect(() => () => sessionRef.current?.stop(), []);
+
+  return { mimeType, recording, elapsedSec, savedId, start, stop, notePlayerState: () => void mark() };
+}

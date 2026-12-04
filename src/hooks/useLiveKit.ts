@@ -5,6 +5,7 @@ import type { Room } from "livekit-client";
 
 import type { VoiceEffect } from "~/lib/voiceEffects";
 import type { VoiceMixer } from "~/lib/voiceMixer";
+import type { VoiceTap } from "~/lib/voiceRecorder";
 import { useCapture, useSingingNCHotSwap } from "./livekit/capture";
 import {
   resumeRoomAudio,
@@ -54,6 +55,8 @@ interface UseLiveKitReturn {
   setEffectWetDry: (wet: number) => void;
   // Mix mic stream (for status bar level meter while singing)
   mixMicStream: MediaStream | null;
+  // The published voice signal for a local recording, null unless a turn is on air
+  getVoiceTap: () => VoiceTap | null;
 }
 
 export function useLiveKit(params: UseLiveKitParams): UseLiveKitReturn {
@@ -114,6 +117,14 @@ export function useLiveKit(params: UseLiveKitParams): UseLiveKitReturn {
     stopSinging,
   } = useCapture(ctx, captureDeviceId, state.isSinging, isMyTurn, syncNCToRoom, stopMicCheck);
 
+  const getVoiceTap = useCallback((): VoiceTap | null => {
+    const audioCtx = ctx.mixCtxRef.current;
+    const dest = ctx.mixDestRef.current;
+    if (!audioCtx || !dest || !ctx.mixPubRef.current) return null;
+    const settings = ctx.mixMicStreamRef.current?.getAudioTracks()[0]?.getSettings() as { latency?: number } | undefined;
+    return { stream: dest.stream, ctx: audioCtx, micGain: ctx.mixMicGainValueRef.current, inputLatency: settings?.latency };
+  }, [ctx]);
+
   // Last, so it watches whichever capture the paths above ended up owning
   useMicWatchdog(ctx, state.isMicEnabled, state.isConnected, captureDeviceId, state.mixMicStream, state.micCheckState, restartMic);
 
@@ -144,5 +155,6 @@ export function useLiveKit(params: UseLiveKitParams): UseLiveKitReturn {
     effectWetDry: state.effectWetDry,
     setEffectWetDry,
     mixMicStream: state.mixMicStream,
+    getVoiceTap,
   };
 }

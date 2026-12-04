@@ -71,6 +71,8 @@ export interface YouTubePlayerHandle {
 
 interface UseYouTubePlayerParams {
   onStateChange?: (state: number) => void;
+  // YouTube's own controls, for a player only this user drives; the room's stays bare
+  controls?: boolean;
 }
 
 interface UseYouTubePlayerReturn {
@@ -84,7 +86,7 @@ interface UseYouTubePlayerReturn {
   clearError: () => void;
 }
 
-export function useYouTubePlayer({ onStateChange }: UseYouTubePlayerParams = {}): UseYouTubePlayerReturn {
+export function useYouTubePlayer({ onStateChange, controls = false }: UseYouTubePlayerParams = {}): UseYouTubePlayerReturn {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const playerRef = useRef<YT.Player | null>(null);
   const readyRef = useRef(false);
@@ -131,8 +133,8 @@ export function useYouTubePlayer({ onStateChange }: UseYouTubePlayerParams = {})
       width: "100%",
       height: "100%",
       playerVars: {
-        controls: 0,
-        disablekb: 1,
+        controls: controls ? 1 : 0,
+        disablekb: controls ? 0 : 1,
         fs: 0,
         rel: 0,
         iv_load_policy: 3,
@@ -145,7 +147,7 @@ export function useYouTubePlayer({ onStateChange }: UseYouTubePlayerParams = {})
           readyRef.current = true;
           setReady(true);
           // Safari has no inert support, so drop the frame from the tab order directly
-          playerRef.current?.getIframe()?.setAttribute("tabindex", "-1");
+          if (!controls) playerRef.current?.getIframe()?.setAttribute("tabindex", "-1");
           if (playerRef.current) disableCaptions(playerRef.current);
           const pending = pendingLoadRef.current;
           pendingLoadRef.current = null;
@@ -160,7 +162,7 @@ export function useYouTubePlayer({ onStateChange }: UseYouTubePlayerParams = {})
         },
       },
     });
-  }, [applyLoad]);
+  }, [applyLoad, controls]);
 
   // Fetch the API ahead of the unlock click so the player can be built synchronously
   useEffect(() => {
