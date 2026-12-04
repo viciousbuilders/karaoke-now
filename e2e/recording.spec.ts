@@ -140,7 +140,11 @@ test("a recording keeps going through a mute and saves when the singer leaves th
 
   await bob.stage.getByRole("button", { name: "Finish Turn" }).click();
   await expect(bob.stage.getByRole("heading", { name: "The stage is ready" })).toBeVisible();
-  await expect(bob.page.getByTestId("recording-notice")).toContainText("Saved to My recordings");
+  const notice = bob.page.getByTestId("recording-notice");
+  await expect(notice).toContainText("Saved to My recordings");
+  // In flow above the room, so it can never sit on a control
+  const [noticeBox, roomBox] = await Promise.all([notice.boundingBox(), bob.stage.boundingBox()]);
+  expect((noticeBox?.y ?? 0) + (noticeBox?.height ?? 0)).toBeLessThanOrEqual(roomBox?.y ?? 0);
 
   await expect.poll(async () => (await storedRecordings(bob.page)).filter((r) => r.complete && r.bytes > 0).length).toBe(1);
   const [stored] = await storedRecordings(bob.page);
@@ -187,10 +191,17 @@ test("listen back keeps a timing change made just before closing and never plays
   await card.getByRole("button", { name: "Listen back" }).click();
   await expect.poll(() => voiceTime(dana.page)).toBeGreaterThan(0.5);
 
-  // Closing inside the save delay must still store the change
+  // Reopening inside the save delay keeps the newest value on screen
   const [before] = await storedRecordings(dana.page);
-  const expected = (before?.syncOffsetMs ?? before?.defaultOffsetMs ?? 0) + 10;
-  await stage.getByRole("button", { name: "Play the voice 10 ms earlier" }).click();
+  const base = before?.syncOffsetMs ?? before?.defaultOffsetMs ?? 0;
+  const nudge = stage.getByRole("button", { name: "Play the voice 10 ms earlier" });
+  await nudge.click();
+  await card.getByRole("button", { name: "Listen back" }).click();
+  await expect(stage).toContainText(`Voice ${base + 10} ms earlier`);
+
+  // Closing inside the save delay must still store the change
+  const expected = base + 20;
+  await nudge.click();
   await stage.getByRole("button", { name: "Close listen back" }).click();
   await expect.poll(async () => (await storedRecordings(dana.page))[0]?.syncOffsetMs).toBe(expected);
 

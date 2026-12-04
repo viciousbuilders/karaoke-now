@@ -4,6 +4,7 @@ import { useState, useEffect } from "react";
 import { useAudioLevel } from "~/hooks/useAudioLevel";
 import type { RoomState } from "~/types/room";
 import { Circle, Crown, Mic, Music, Pencil, SkipForward, Square, Volume2, VolumeX, Plus } from "lucide-react";
+import { RecordingNoticeToast } from "~/components/recordings/RecordingNoticeToast";
 import { formatDuration } from "~/lib/recordingTimeline";
 import { AudioVisualizer } from "./AudioVisualizer";
 import { PlaybackControls } from "./PlaybackControls";
@@ -338,6 +339,7 @@ export function StageBanner({
               {recorder.problem}
             </p>
           )}
+          {recorder && !recorder.recording && <RecordingNoticeToast placement="stage" />}
 
           <div className={`grid ${recorder ? "grid-cols-2" : "grid-cols-1"} gap-2 pt-1`}>
             {recorder && (

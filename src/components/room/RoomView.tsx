@@ -39,6 +39,7 @@ import { useAtmosphere } from "~/hooks/useAtmosphere";
 import { DIVIDER } from "~/lib/surfaces";
 import { AuthModal } from "./AuthModal";
 import { Button } from "~/components/ui/button";
+import { RecordingNoticeToast } from "~/components/recordings/RecordingNoticeToast";
 import { Tooltip, TooltipContent, TooltipTrigger } from "~/components/ui/tooltip";
 import {
   Dialog,
@@ -949,6 +950,8 @@ export function RoomView({ roomCode, playerName, onRename, onNameRejected }: Roo
           </Button>
         </div>
       )}
+
+      <RecordingNoticeToast placement="room" />
 
       <RoomShell
         panels={roomPanels}

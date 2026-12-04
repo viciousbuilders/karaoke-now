@@ -103,6 +103,8 @@ export function RecordingsClient() {
   const [storeProblem, setStoreProblem] = useState<string | null>(null);
   const settingsRef = useRef<ReplaySettings>({ syncOffsetMs: 0, balanceDb: 0 });
   const pendingSaveRef = useRef<PendingSave | null>(null);
+  // The newest values chosen per recording, ahead of a save that is still waiting or writing
+  const chosenRef = useRef(new Map<string, ReplaySettings>());
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const stageRef = useRef<HTMLElement | null>(null);
   const graphRef = useRef<AudioContext | null>(null);
@@ -213,6 +215,7 @@ export function RecordingsClient() {
     if (!activeId) return;
     const settings = { ...settingsRef.current, ...change };
     settingsRef.current = settings;
+    chosenRef.current.set(activeId, settings);
     setOffsetMs(settings.syncOffsetMs);
     setBalanceDb(settings.balanceDb);
     const pending = pendingSaveRef.current;
@@ -251,7 +254,7 @@ export function RecordingsClient() {
 
     void flushSave();
     restart();
-    const settings = {
+    const settings = chosenRef.current.get(item.meta.id) ?? {
       syncOffsetMs: clampOffsetMs(item.meta.syncOffsetMs ?? item.meta.defaultOffsetMs),
       balanceDb: clampBalanceDb(item.meta.balanceDb),
     };
@@ -296,6 +299,7 @@ export function RecordingsClient() {
     }
     setStoreProblem(null);
     if (activeId === item.meta.id) close();
+    chosenRef.current.delete(item.meta.id);
     URL.revokeObjectURL(item.url);
     setItems((prev) => prev?.filter((entry) => entry.meta.id !== item.meta.id) ?? prev);
   };
